@@ -16,10 +16,19 @@ export const SHARED_HOSTS: ReadonlySet<string> = new Set([
   'news.ycombinator.com',
 ]);
 
+/** github.com first path segments that are site sections, not account names. */
+const GITHUB_RESERVED: ReadonlySet<string> = new Set([
+  'about', 'apps', 'collections', 'contact', 'customer-stories', 'enterprise', 'events', 'explore',
+  'features', 'issues', 'login', 'logout', 'marketplace', 'new', 'notifications', 'orgs', 'pricing',
+  'pulls', 'search', 'security', 'settings', 'signup', 'sponsors', 'topics', 'trending',
+]);
+
 const TRACKING_PARAMS = new Set(['ref', 'gclid', 'fbclid']);
 
 function parse(url: string): URL | undefined {
   const trimmed = url.trim();
+  // A scheme with no "//" that is not a port, such as mailto:a@b.com, is not a web address.
+  if (/^[a-z][a-z0-9+.-]*:(?!\d|\/\/)/i.test(trimmed)) return undefined;
   try {
     return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
   } catch {
@@ -34,9 +43,9 @@ function bareHost(hostname: string): string {
 /** The full-address form used for the page cache, honesty rule 1 and de-duplication. */
 export function normaliseUrl(url: string): string {
   const u = parse(url);
-  if (!u) return url.trim().toLowerCase();
+  if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) return url.trim().toLowerCase();
   const host = bareHost(u.hostname);
-  const port = u.port && u.port !== '80' && u.port !== '443' ? `:${u.port}` : '';
+  const port = u.port ? `:${u.port}` : '';
   const path = u.pathname.replace(/\/+$/, '');
   const params = [...u.searchParams.entries()]
     .filter(([k]) => !k.toLowerCase().startsWith('utm_') && !TRACKING_PARAMS.has(k.toLowerCase()))
@@ -76,7 +85,7 @@ export function storeIds(url: string): { appStoreId?: string; playId?: string; g
   }
   if (host === 'github.com') {
     const [owner, repo] = u.pathname.split('/').filter(Boolean);
-    if (owner && repo) return { githubRepo: `${owner}/${repo.replace(/\.git$/i, '')}`.toLowerCase() };
+    if (owner && repo && !GITHUB_RESERVED.has(owner.toLowerCase())) return { githubRepo: `${owner}/${repo.replace(/\.git$/i, '')}`.toLowerCase() };
   }
   return {};
 }

@@ -25,6 +25,17 @@ describe('normaliseUrl', () => {
     expect(normaliseUrl('http://a.com:80/x')).toBe('https://a.com/x');
     expect(normaliseUrl('https://a.com:443/x')).toBe('https://a.com/x');
   });
+  it('keeps a port that is not the default for its scheme', () => {
+    expect(normaliseUrl('https://a.com:80/x')).toBe('https://a.com:80/x');
+    expect(normaliseUrl('http://a.com:443/x')).toBe('https://a.com:443/x');
+    expect(normaliseUrl('https://a.com:80/x')).not.toBe(normaliseUrl('https://a.com/x'));
+  });
+  it('returns addresses with a non-web scheme unchanged apart from trim and case', () => {
+    expect(normaliseUrl(' mailto:A@B.com ')).toBe('mailto:a@b.com');
+    expect(normaliseUrl('ftp://A.com/x')).toBe('ftp://a.com/x');
+    expect(normaliseUrl('mailto:a@b.com')).not.toBe(normaliseUrl('https://b.com'));
+    expect(normaliseUrl('a.com:8080/x')).toBe('https://a.com:8080/x');
+  });
   it('turns a bare root into the host alone', () => {
     expect(normaliseUrl('https://a.com/')).toBe('https://a.com');
     expect(normaliseUrl('http://www.a.com')).toBe('https://a.com');
@@ -72,6 +83,13 @@ describe('storeIds', () => {
     });
     expect(storeIds('https://github.com/Owner/Repo/issues')).toEqual({ githubRepo: 'owner/repo' });
     expect(storeIds('https://example.com/id123')).toEqual({});
+  });
+  it('does not treat github.com pages that are not repositories as repos', () => {
+    expect(storeIds('https://github.com/topics/x')).toEqual({});
+    expect(storeIds('https://github.com/orgs/foo/people')).toEqual({});
+    expect(storeIds('https://github.com/marketplace/actions')).toEqual({});
+    expect(storeIds('https://github.com/features/copilot')).toEqual({});
+    expect(rivalKey({ url: 'https://github.com/topics/x', name: 'T' }).startsWith('url:')).toBe(true);
   });
 });
 
