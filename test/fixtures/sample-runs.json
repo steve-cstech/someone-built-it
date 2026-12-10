@@ -1,0 +1,171 @@
+{
+  "S1": [
+    {
+      "report": {
+        "idea": "sample",
+        "understood": {
+          "raw": "sample",
+          "job": "sample job",
+          "audience": "sample audience",
+          "where": "UK",
+          "platform": "web"
+        },
+        "country": "gb",
+        "checkedOn": "2026-12-02",
+        "pagesOpened": 20,
+        "sourcesUnavailable": [],
+        "direct": [
+          {
+            "name": "PlotRota",
+            "url": "https://plotrota.example.com/home",
+            "label": "direct",
+            "evidence": "PlotRota builds a rota from waiting-list emails.",
+            "facts": {},
+            "firstFoundIn": {
+              "source": "web",
+              "query": "sample query"
+            }
+          }
+        ],
+        "partial": [],
+        "earnings": [],
+        "unchecked": [],
+        "verdict": "CONTESTED",
+        "verdictReason": "sample",
+        "flags": {
+          "freeIncumbent": false,
+          "someoneSmallEarns": false,
+          "lowConfidence": false
+        },
+        "thresholds": {
+          "crowdedDirectRivals": 5,
+          "crowdedFreeRatings": 10000,
+          "lowConfidenceMinPages": 15
+        },
+        "model": "sample-model",
+        "searchProvider": "sample-search"
+      },
+      "runDir": "runs/S1",
+      "cost": {
+        "modelUsd": 0.09000000000000001,
+        "searchUsd": 0.01,
+        "usd": 0.1,
+        "searchCalls": 4,
+        "seconds": 60
+      }
+    }
+  ],
+  "S2": [
+    {
+      "report": {
+        "idea": "sample",
+        "understood": {
+          "raw": "sample",
+          "job": "sample job",
+          "audience": "sample audience",
+          "where": "UK",
+          "platform": "web"
+        },
+        "country": "gb",
+        "checkedOn": "2026-12-02",
+        "pagesOpened": 20,
+        "sourcesUnavailable": [],
+        "direct": [
+          {
+            "name": "Paddle Slot",
+            "url": "https://apps.apple.com/gb/app/paddle-slot/id1000000001",
+            "label": "direct",
+            "evidence": "Paddle Slot books shared kayaks.",
+            "facts": {},
+            "firstFoundIn": {
+              "source": "web",
+              "query": "sample query"
+            },
+            "appStoreId": "1000000001"
+          }
+        ],
+        "partial": [],
+        "earnings": [],
+        "unchecked": [],
+        "verdict": "CONTESTED",
+        "verdictReason": "sample",
+        "flags": {
+          "freeIncumbent": false,
+          "someoneSmallEarns": false,
+          "lowConfidence": false
+        },
+        "thresholds": {
+          "crowdedDirectRivals": 5,
+          "crowdedFreeRatings": 10000,
+          "lowConfidenceMinPages": 15
+        },
+        "model": "sample-model",
+        "searchProvider": "sample-search"
+      },
+      "runDir": "runs/S2",
+      "cost": {
+        "modelUsd": 0.19,
+        "searchUsd": 0.01,
+        "usd": 0.2,
+        "searchCalls": 4,
+        "seconds": 90
+      }
+    }
+  ],
+  "S3": [
+    {
+      "report": {
+        "idea": "sample",
+        "understood": {
+          "raw": "sample",
+          "job": "sample job",
+          "audience": "sample audience",
+          "where": "UK",
+          "platform": "web"
+        },
+        "country": "gb",
+        "checkedOn": "2026-12-02",
+        "pagesOpened": 20,
+        "sourcesUnavailable": [],
+        "direct": [
+          {
+            "name": "Key Keeper",
+            "url": "https://keykeeper.example.net",
+            "label": "direct",
+            "evidence": "Key Keeper logs hall key handovers.",
+            "facts": {},
+            "firstFoundIn": {
+              "source": "web",
+              "query": "sample query"
+            }
+          }
+        ],
+        "partial": [],
+        "earnings": [],
+        "unchecked": [],
+        "verdict": "CONTESTED",
+        "verdictReason": "sample",
+        "flags": {
+          "freeIncumbent": false,
+          "someoneSmallEarns": false,
+          "lowConfidence": false
+        },
+        "thresholds": {
+          "crowdedDirectRivals": 5,
+          "crowdedFreeRatings": 10000,
+          "lowConfidenceMinPages": 15
+        },
+        "model": "sample-model",
+        "searchProvider": "sample-search"
+      },
+      "runDir": "runs/S3",
+      "cost": {
+        "modelUsd": 0.29,
+        "searchUsd": 0.01,
+        "usd": 0.3,
+        "searchCalls": 4,
+        "seconds": 120
+      }
+    }
+  ]
+}

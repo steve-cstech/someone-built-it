@@ -1,0 +1,245 @@
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+import { sameRival } from '../src/match.js';
+import { packagePath } from '../src/paths.js';
+import type { Earning, Rival, RunResult } from '../src/types.js';
+import { type Case, loadCases, loadSplit } from './cases.js';
+
+export interface Spread {
+  low: number;
+  mid: number;
+  high: number;
+}
+
+export interface PerCase {
+  id: string;
+  knownRivals: number;
+  /** Known rivals found in at least one of the case's runs. */
+  found: number;
+  /** Known rivals found in none of the case's runs. */
+  missed: string[];
+  runs: number;
+}
+
+export interface Score {
+  cases: number;
+  recall: Spread;
+  hitRate: Spread;
+  linkValidity: Spread;
+  cost: { medianUsd: number; worstUsd: number; medianSeconds: number; worstSeconds: number };
+  perCase: PerCase[];
+  /** True when some rival row had no evidence sentence, so its link was checked for resolving only. */
+  linkValidityResolveOnly: boolean;
+}
+
+export interface ScoreOptions {
+  /** True when the address resolves and, if `sentence` is not empty, the sentence appears on the page. */
+  linkCheck: (url: string, sentence: string) => Promise<boolean>;
+}
+
+function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function spread(values: number[]): Spread {
+  if (values.length === 0) return { low: 0, mid: 0, high: 0 };
+  return { low: Math.min(...values), mid: median(values), high: Math.max(...values) };
+}
+
+/** Known rivals of the case that the run's direct or partial rivals match. */
+function foundIn(run: RunResult, c: Case): { found: string[]; missed: string[] } {
+  const reported = [...run.report.direct, ...run.report.partial];
+  const found: string[] = [];
+  const missed: string[] = [];
+  for (const known of c.known_rivals) {
+    (reported.some((r) => sameRival(known, r)) ? found : missed).push(known.name);
+  }
+  return { found, missed };
+}
+
+interface Link {
+  url: string;
+  sentence: string;
+  /** A rival row with no evidence sentence: scored on resolving only, and reported as such. */
+  noEvidence: boolean;
+}
+
+function linksOf(run: RunResult): Link[] {
+  const rows = run.report.direct.concat(run.report.partial);
+  const earnings: Earning[] = run.report.earnings;
+  return [
+    ...rows.map((r: Rival) => ({ url: r.url, sentence: r.evidence.trim(), noEvidence: r.evidence.trim() === '' })),
+    // An earning carries no evidence sentence, so its link is checked for resolving only.
+    ...earnings.map((e) => ({ url: e.url, sentence: '', noEvidence: false })),
+  ];
+}
+
+export async function scoreRun(runs: Map<string, RunResult[]>, cases: Case[], opts: ScoreOptions): Promise<Score> {
+  const caseRuns = cases.map((c) => {
+    const list = runs.get(c.id);
+    if (!list || list.length === 0) throw new Error(`no runs for case ${c.id}`);
+    return { c, list };
+  });
+  const runCount = Math.max(0, ...caseRuns.map((x) => x.list.length));
+
+  // Each distinct (url, sentence) is checked once, however many runs or cases show it.
+  const checks = new Map<string, Promise<boolean>>();
+  const check = (l: Link): Promise<boolean> => {
+    const key = JSON.stringify([l.url, l.sentence]);
+    let p = checks.get(key);
+    if (!p) {
+      p = opts.linkCheck(l.url, l.sentence);
+      checks.set(key, p);
+    }
+    return p;
+  };
+
+  const recall: number[] = [];
+  const hitRate: number[] = [];
+  const linkValidity: number[] = [];
+  let resolveOnly = false;
+
+  for (let n = 0; n < runCount; n++) {
+    let known = 0;
+    let found = 0;
+    let withKnown = 0;
+    let hits = 0;
+    const links: Link[] = [];
+    for (const { c, list } of caseRuns) {
+      const run = list[n];
+      if (!run) continue;
+      links.push(...linksOf(run));
+      if (c.known_rivals.length === 0) continue;
+      const f = foundIn(run, c).found.length;
+      known += c.known_rivals.length;
+      found += f;
+      withKnown += 1;
+      if (f > 0) hits += 1;
+    }
+    if (known > 0) {
+      recall.push(found / known);
+      hitRate.push(hits / withKnown);
+    }
+    if (links.length > 0) {
+      if (links.some((l) => l.noEvidence)) resolveOnly = true;
+      const ok = await Promise.all(links.map(check));
+      linkValidity.push(ok.filter(Boolean).length / links.length);
+    }
+  }
+
+  const allRuns = caseRuns.flatMap((x) => x.list);
+  const usd = allRuns.map((r) => r.cost.usd);
+  const seconds = allRuns.map((r) => r.cost.seconds);
+
+  const perCase: PerCase[] = caseRuns.map(({ c, list }) => {
+    const perRun = list.map((run) => foundIn(run, c));
+    const missed = c.known_rivals.map((r) => r.name).filter((name) => perRun.every((p) => p.missed.includes(name)));
+    return { id: c.id, knownRivals: c.known_rivals.length, found: c.known_rivals.length - missed.length, missed, runs: list.length };
+  });
+
+  return {
+    cases: cases.length,
+    recall: spread(recall),
+    hitRate: spread(hitRate),
+    linkValidity: spread(linkValidity),
+    cost: {
+      medianUsd: median(usd),
+      worstUsd: Math.max(0, ...usd),
+      medianSeconds: median(seconds),
+      worstSeconds: Math.max(0, ...seconds),
+    },
+    perCase,
+    linkValidityResolveOnly: resolveOnly,
+  };
+}
+
+const pct = (x: number): string => `${(x * 100).toFixed(0)}%`;
+const range = (s: Spread): string => `${pct(s.mid)} (${pct(s.low)} to ${pct(s.high)})`;
+
+/** The front-page table: one row per measure, median with the low to high range over repeated runs. */
+export function renderScoreTable(score: Score): string {
+  const note = score.linkValidityResolveOnly ? ' (resolving only for rows with no evidence sentence)' : '';
+  return [
+    `| Measure | Result (median, low to high) |`,
+    `| --- | --- |`,
+    `| Cases | ${score.cases} |`,
+    `| Recall of known rivals | ${range(score.recall)} |`,
+    `| Hit rate (cases where a known rival was found) | ${range(score.hitRate)} |`,
+    `| Link validity${note} | ${range(score.linkValidity)} |`,
+    `| Cost per idea | median $${score.cost.medianUsd.toFixed(2)}, worst $${score.cost.worstUsd.toFixed(2)} |`,
+    `| Time per idea | median ${score.cost.medianSeconds.toFixed(0)} s, worst ${score.cost.worstSeconds.toFixed(0)} s |`,
+  ].join('\n');
+}
+
+/** Reads `<caseId>-run<n>.json` files (each a RunResult) from a results folder, ordered by n. */
+export function loadRuns(dir: string): Map<string, RunResult[]> {
+  const found = new Map<string, { n: number; run: RunResult }[]>();
+  for (const file of readdirSync(dir)) {
+    const m = /^(.+)-run(\d+)\.json$/.exec(file);
+    if (!m) continue;
+    const run = JSON.parse(readFileSync(resolve(dir, file), 'utf8')) as RunResult;
+    const list = found.get(m[1]) ?? [];
+    list.push({ n: Number(m[2]), run });
+    found.set(m[1], list);
+  }
+  return new Map([...found].map(([id, list]) => [id, list.sort((a, b) => a.n - b.n).map((x) => x.run)]));
+}
+
+const squash = (s: string): string => s.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** Real link check: the page loads and, when a sentence is given, the sentence appears in its text. */
+export const fetchLinkCheck: ScoreOptions['linkCheck'] = async (url, sentence) => {
+  try {
+    const res = await fetch(url, {
+      redirect: 'follow',
+      signal: AbortSignal.timeout(20_000),
+      headers: { 'User-Agent': 'someone-built-it-scorer (+https://github.com/OWNER/someone-built-it)' },
+    });
+    if (res.status < 200 || res.status >= 400) {
+      await res.body?.cancel();
+      return false;
+    }
+    if (sentence === '') {
+      await res.body?.cancel();
+      return true;
+    }
+    return squash(await res.text()).includes(squash(sentence));
+  } catch {
+    return false;
+  }
+};
+
+async function main(): Promise<void> {
+  const { values, positionals } = parseArgs({
+    args: process.argv.slice(2),
+    options: { split: { type: 'string' }, out: { type: 'string' } },
+    allowPositionals: true,
+  });
+  const dir = positionals[0];
+  if (!dir || (values.split !== 'development' && values.split !== 'held-back')) {
+    console.error('usage: score.ts <results dir> --split development|held-back [--out <file>]');
+    process.exit(2);
+  }
+  const split = loadSplit();
+  const ids = new Set(values.split === 'development' ? split.development : split.heldBack);
+  const cases = loadCases(packagePath('benchmark/cases.jsonl')).filter((c) => ids.has(c.id));
+  const score = await scoreRun(loadRuns(resolve(dir)), cases, { linkCheck: fetchLinkCheck });
+  console.log(renderScoreTable(score));
+  if (values.out) {
+    const out = resolve(values.out);
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, JSON.stringify(score, null, 2) + '\n');
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((err: unknown) => {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
+}
