@@ -77,6 +77,28 @@ export function writeCases(path: string, cases: Case[]): void {
   writeJsonl(path, Case, cases);
 }
 
+export const SPLIT_PATH = 'benchmark/split.json';
+
+/** The seeded development / held-back split. Held-back ids are read only by the release score. */
+export const Split = z.object({
+  seed: z.number().int().optional(),
+  development: z.array(z.string().min(1)),
+  heldBack: z.array(z.string().min(1)),
+});
+export type Split = z.infer<typeof Split>;
+
+export function loadSplit(path: string = packagePath(SPLIT_PATH)): Split {
+  let json: unknown;
+  try {
+    json = JSON.parse(readFileSync(path, 'utf8'));
+  } catch (err) {
+    throw new Error(`${path}: cannot read split`, { cause: err });
+  }
+  const parsed = Split.safeParse(json);
+  if (!parsed.success) throw new Error(`${path}: not a valid split: ${parsed.error.message}`);
+  return parsed.data;
+}
+
 export function loadDrafts(path: string): DraftCase[] {
   return readJsonl(path, DraftCase);
 }
