@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadCases } from '../benchmark/cases.js';
-import { loadRuns, renderScoreTable, scoreRun } from '../benchmark/score.js';
+import { fetchLinkCheck, loadRuns, renderScoreTable, scoreRun } from '../benchmark/score.js';
 import type { Rival, RunResult } from '../src/types.js';
 
 const cases = loadCases(new URL('./fixtures/sample-cases.jsonl', import.meta.url).pathname);
@@ -121,5 +123,82 @@ describe('loadRuns and renderScoreTable', () => {
     const table = renderScoreTable(await scoreRun(sampleRuns(), cases, acceptAll));
     expect(table).toContain('| Recall of known rivals | 67% (67% to 67%) |');
     expect(table).toContain('| Hit rate');
+  });
+});
+
+describe('fetchLinkCheck against a local server', () => {
+  let server: Server;
+  let base = '';
+  let flakyHits = 0;
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      if (req.url === '/flaky') {
+        flakyHits += 1;
+        res.statusCode = flakyHits === 1 ? 503 : 200;
+        res.setHeader('content-type', 'text/html');
+        res.end('<p>Back again.</p>');
+      } else if (req.url === '/gone') {
+        flakyHits += 100;
+        res.statusCode = 404;
+        res.end('no');
+      } else {
+        res.setHeader('content-type', 'text/html');
+        res.end(
+          "<style>.x{content:'hidden style'}</style><script>var s = 'hidden script';</script>" +
+            '<p>It&#39;s a <b>rota</b>maker &amp; more.&nbsp;Fine.</p>',
+        );
+      }
+    });
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  afterAll(() => new Promise<void>((ok) => server.close(() => ok())));
+
+  it('matches a sentence with a decoded apostrophe, ampersand and a tag inside a word', async () => {
+    expect(await fetchLinkCheck(`${base}/page`, "It's a rotamaker")).toBe(true);
+    expect(await fetchLinkCheck(`${base}/page`, 'maker & more. Fine.')).toBe(true);
+    expect(await fetchLinkCheck(`${base}/page`, 'rotamaker')).toBe(true);
+  });
+
+  it('does not match text that sits in script or style, or a sentence that is absent', async () => {
+    expect(await fetchLinkCheck(`${base}/page`, 'hidden script')).toBe(false);
+    expect(await fetchLinkCheck(`${base}/page`, 'hidden style')).toBe(false);
+    expect(await fetchLinkCheck(`${base}/page`, 'not on the page')).toBe(false);
+  });
+
+  it('checks resolving only for an empty sentence, and fails a 404 without a retry', async () => {
+    expect(await fetchLinkCheck(`${base}/page`, '')).toBe(true);
+    flakyHits = 0;
+    expect(await fetchLinkCheck(`${base}/gone`, '')).toBe(false);
+    expect(flakyHits).toBe(100);
+  });
+
+  it('retries once after a 503 before counting the link invalid', async () => {
+    flakyHits = 0;
+    expect(await fetchLinkCheck(`${base}/flaky`, 'back again')).toBe(true);
+    expect(flakyHits).toBe(2);
+  });
+});
+
+describe('scoreRun link concurrency', () => {
+  it('never runs more link checks at once than the limit', async () => {
+    let active = 0;
+    let peak = 0;
+    const linkCheck = async (): Promise<boolean> => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise((ok) => setTimeout(ok, 5));
+      active -= 1;
+      return true;
+    };
+    const runs = sampleRuns();
+    for (const list of runs.values()) {
+      for (const run of list) {
+        run.report.direct = Array.from({ length: 10 }, (_, i) => rival(`R${i}`, `https://example.test/${run.report.direct.length}/${i}-${Math.random()}`));
+      }
+    }
+    await scoreRun(runs, cases, { linkCheck, concurrency: 3 });
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(3);
   });
 });

@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import * as cheerio from 'cheerio';
 import { sameRival } from '../src/match.js';
 import { packagePath } from '../src/paths.js';
 import type { Earning, Rival, RunResult } from '../src/types.js';
@@ -37,6 +38,27 @@ export interface Score {
 export interface ScoreOptions {
   /** True when the address resolves and, if `sentence` is not empty, the sentence appears on the page. */
   linkCheck: (url: string, sentence: string) => Promise<boolean>;
+  /** How many link checks run at once. Default 8. */
+  concurrency?: number;
+}
+
+/** Wraps `fn` so that at most `limit` calls are in flight; the rest wait their turn. */
+function limited<A extends unknown[], R>(limit: number, fn: (...args: A) => Promise<R>): (...args: A) => Promise<R> {
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  const release = (): void => {
+    active -= 1;
+    waiting.shift()?.();
+  };
+  return async (...args: A): Promise<R> => {
+    if (active >= limit) await new Promise<void>((go) => waiting.push(go));
+    active += 1;
+    try {
+      return await fn(...args);
+    } finally {
+      release();
+    }
+  };
 }
 
 function median(values: number[]): number {
@@ -89,11 +111,12 @@ export async function scoreRun(runs: Map<string, RunResult[]>, cases: Case[], op
 
   // Each distinct (url, sentence) is checked once, however many runs or cases show it.
   const checks = new Map<string, Promise<boolean>>();
+  const linkCheck = limited(Math.max(1, opts.concurrency ?? 8), opts.linkCheck);
   const check = (l: Link): Promise<boolean> => {
     const key = JSON.stringify([l.url, l.sentence]);
     let p = checks.get(key);
     if (!p) {
-      p = opts.linkCheck(l.url, l.sentence);
+      p = linkCheck(l.url, l.sentence);
       checks.set(key, p);
     }
     return p;
@@ -190,10 +213,18 @@ export function loadRuns(dir: string): Map<string, RunResult[]> {
   return new Map([...found].map(([id, list]) => [id, list.sort((a, b) => a.n - b.n).map((x) => x.run)]));
 }
 
-const squash = (s: string): string => s.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+const squash = (s: string): string => s.replace(/\s+/g, ' ').trim().toLowerCase();
 
-/** Real link check: the page loads and, when a sentence is given, the sentence appears in its text. */
-export const fetchLinkCheck: ScoreOptions['linkCheck'] = async (url, sentence) => {
+/** Visible text the way the pipeline reads a page: entities decoded, script and style dropped, no space added at inline tags. */
+export function visibleText(html: string): string {
+  const $ = cheerio.load(html);
+  $('script, style, noscript').remove();
+  return squash($.root().text());
+}
+
+type Attempt = { ok: true; html: string | null } | { ok: false; retry: boolean };
+
+async function attempt(url: string, wantText: boolean): Promise<Attempt> {
   try {
     const res = await fetch(url, {
       redirect: 'follow',
@@ -202,16 +233,25 @@ export const fetchLinkCheck: ScoreOptions['linkCheck'] = async (url, sentence) =
     });
     if (res.status < 200 || res.status >= 400) {
       await res.body?.cancel();
-      return false;
+      // A rate limit or a server error may pass on a second try; a 404 will not.
+      return { ok: false, retry: res.status === 429 || res.status >= 500 };
     }
-    if (sentence === '') {
+    if (!wantText) {
       await res.body?.cancel();
-      return true;
+      return { ok: true, html: null };
     }
-    return squash(await res.text()).includes(squash(sentence));
+    return { ok: true, html: await res.text() };
   } catch {
-    return false;
+    return { ok: false, retry: true };
   }
+}
+
+/** Real link check: the page loads and, when a sentence is given, the sentence appears in its text. A transient failure is tried once more. */
+export const fetchLinkCheck: ScoreOptions['linkCheck'] = async (url, sentence) => {
+  let result = await attempt(url, sentence !== '');
+  if (!result.ok && result.retry) result = await attempt(url, sentence !== '');
+  if (!result.ok) return false;
+  return result.html === null || visibleText(result.html).includes(squash(sentence));
 };
 
 async function main(): Promise<void> {
