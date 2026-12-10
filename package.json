@@ -1,0 +1,42 @@
+{
+  "name": "someone-built-it",
+  "version": "0.1.0",
+  "description": "Has someone built it? Check a one-sentence app idea against existing products, prices and how crowded the space is, with a link behind every claim.",
+  "license": "MIT",
+  "type": "module",
+  "homepage": "https://github.com/OWNER/someone-built-it",
+  "bin": {
+    "someone-built-it": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "docs/rival-rule.md",
+    "verdict.config.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "dev": "tsx src/cli.ts",
+    "prepublishOnly": "npm run build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "eslint": "^10.16.0",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "commander": "^15.1.0",
+    "zod": "^4.6.7"
+  }
+}
