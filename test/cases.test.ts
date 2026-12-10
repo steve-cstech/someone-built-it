@@ -108,4 +108,14 @@ describe('loadDrafts and writeDrafts', () => {
     writeDrafts(path, [draft]);
     expect(loadDrafts(path)).toEqual([draft]);
   });
+
+  it('reads a published cases.jsonl, which has no evidence, as drafts with empty evidence', () => {
+    const path = join(dir, 'published.jsonl');
+    writeCases(path, [Case.parse(specRow)]);
+    const drafts = loadDrafts(path);
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0].id).toBe(specRow.id);
+    expect(drafts[0].evidence).toEqual([]);
+    expect(drafts[0].known_rivals).toHaveLength(specRow.known_rivals.length);
+  });
 });

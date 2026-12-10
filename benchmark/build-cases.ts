@@ -11,8 +11,23 @@ const TRAILING_PUNCTUATION = /[.,;:!?]+$/;
 const ID_COLUMN = 'ID';
 const IDEA_COLUMN = 'Opportunity';
 const AUDIENCE_COLUMN = 'Who has the problem';
-/** Columns whose links are kept as evidence for the rival proposal pass. */
-export const EVIDENCE_COLUMNS = ['Proven spend', 'Gap'];
+/**
+ * Columns whose links are kept as evidence for the rival proposal pass. The real sheet has, for each
+ * criterion, `<criterion>: evidence`, `<criterion>: label` and `<criterion>: link` columns (the plain
+ * `Spend` and `Gap` columns are numeric scores, not evidence).
+ */
+export const EVIDENCE_HEADER = /^.+: (evidence|link)$/;
+/** The link count the spec reports for the real spreadsheet (across 104 sites). */
+export const EXPECTED_LINKS = 493;
+
+/** Says whether a link count is acceptable; zero is a failure, any other mismatch is a warning. */
+export function linkCountReport(count: number): { ok: boolean; message: string } {
+  if (count === 0) return { ok: false, message: 'ERROR: 0 evidence links found; the evidence columns are wrong.' };
+  if (count !== EXPECTED_LINKS) {
+    return { ok: true, message: `WARNING: ${count} evidence links found, the spec says ${EXPECTED_LINKS}.` };
+  }
+  return { ok: true, message: `Link count matches the spec (${EXPECTED_LINKS}).` };
+}
 
 function linksIn(text: string): string[] {
   return (text.match(URL_PATTERN) ?? []).map((u) => u.replace(TRAILING_PUNCTUATION, ''));
@@ -61,12 +76,9 @@ export async function buildDraftCases(xlsxPath: string, sheet = 'Scored table'):
   const idCol = need(ID_COLUMN);
   const ideaCol = need(IDEA_COLUMN);
   const audienceCol = need(AUDIENCE_COLUMN);
-  const evidenceCols = EVIDENCE_COLUMNS.flatMap((name) => {
-    const col = columns.get(name);
-    return col === undefined ? [] : [col];
-  });
+  const evidenceCols = [...columns].filter(([name]) => EVIDENCE_HEADER.test(name)).map(([, col]) => col);
   if (evidenceCols.length === 0) {
-    throw new Error(`None of the evidence columns (${EVIDENCE_COLUMNS.join(', ')}) found in sheet "${sheet}"`);
+    throw new Error(`No evidence columns (headers matching ${EVIDENCE_HEADER}) found in sheet "${sheet}"`);
   }
 
   const drafts: DraftCase[] = [];
@@ -102,6 +114,13 @@ async function main(): Promise<void> {
   writeDrafts(resolve(values.out), drafts);
   const links = drafts.reduce((n, d) => n + d.evidence.length, 0);
   console.log(`${drafts.length} drafts written to ${values.out}; ${links} evidence links found.`);
+  const report = linkCountReport(links);
+  if (report.ok) {
+    console.warn(report.message);
+  } else {
+    console.error(report.message);
+    process.exit(1);
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -34,11 +34,14 @@ export const Case = z.object({
 });
 export type Case = z.infer<typeof Case>;
 
-/** `evidence` holds links kept for the proposal pass; it is never written to cases.jsonl. */
+/**
+ * `evidence` holds links kept for the proposal pass; it is never written to cases.jsonl, so it
+ * defaults to empty and a published cases.jsonl can be read as drafts.
+ */
 export const DraftCase = z.object({
   ...CaseFields,
   known_rivals: z.array(DraftRival),
-  evidence: z.array(z.string()),
+  evidence: z.array(z.string()).default([]),
 });
 export type DraftCase = z.infer<typeof DraftCase>;
 
