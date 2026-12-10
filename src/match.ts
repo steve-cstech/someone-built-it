@@ -1,0 +1,134 @@
+/** Hosts where the domain says nothing about the product. *.substack.com and *.medium.com also count. */
+export const SHARED_HOSTS: ReadonlySet<string> = new Set([
+  'apps.apple.com',
+  'itunes.apple.com',
+  'play.google.com',
+  'github.com',
+  'reddit.com',
+  'medium.com',
+  'substack.com',
+  'producthunt.com',
+  'youtube.com',
+  'x.com',
+  'twitter.com',
+  'linkedin.com',
+  'facebook.com',
+  'news.ycombinator.com',
+]);
+
+const TRACKING_PARAMS = new Set(['ref', 'gclid', 'fbclid']);
+
+function parse(url: string): URL | undefined {
+  const trimmed = url.trim();
+  try {
+    return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+  } catch {
+    return undefined;
+  }
+}
+
+function bareHost(hostname: string): string {
+  return hostname.toLowerCase().replace(/^www\./, '');
+}
+
+/** The full-address form used for the page cache, honesty rule 1 and de-duplication. */
+export function normaliseUrl(url: string): string {
+  const u = parse(url);
+  if (!u) return url.trim().toLowerCase();
+  const host = bareHost(u.hostname);
+  const port = u.port && u.port !== '80' && u.port !== '443' ? `:${u.port}` : '';
+  const path = u.pathname.replace(/\/+$/, '');
+  const params = [...u.searchParams.entries()]
+    .filter(([k]) => !k.toLowerCase().startsWith('utm_') && !TRACKING_PARAMS.has(k.toLowerCase()))
+    .sort(([ak, av], [bk, bv]) => (ak === bk ? (av < bv ? -1 : av > bv ? 1 : 0) : ak < bk ? -1 : 1));
+  const query = params.length
+    ? `?${params.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&')}`
+    : '';
+  return `https://${host}${port}${path}${query}`;
+}
+
+/** Lower case host without scheme, www, port, path or query. */
+export function normaliseDomain(url: string): string {
+  const u = parse(url);
+  return u ? bareHost(u.hostname) : url.trim().toLowerCase();
+}
+
+/** Lower case with everything but [a-z0-9] removed. */
+export function normaliseName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function isSharedHost(host: string): boolean {
+  return SHARED_HOSTS.has(host) || host.endsWith('.substack.com') || host.endsWith('.medium.com');
+}
+
+export function storeIds(url: string): { appStoreId?: string; playId?: string; githubRepo?: string } {
+  const u = parse(url);
+  if (!u) return {};
+  const host = bareHost(u.hostname);
+  if (host === 'apps.apple.com' || host === 'itunes.apple.com') {
+    const m = /(?:^|\/)id(\d+)(?:[/?]|$)/.exec(u.pathname);
+    return m ? { appStoreId: m[1] } : {};
+  }
+  if (host === 'play.google.com') {
+    const id = u.searchParams.get('id');
+    return id ? { playId: id } : {};
+  }
+  if (host === 'github.com') {
+    const [owner, repo] = u.pathname.split('/').filter(Boolean);
+    if (owner && repo) return { githubRepo: `${owner}/${repo.replace(/\.git$/i, '')}`.toLowerCase() };
+  }
+  return {};
+}
+
+interface RivalLike {
+  appStoreId?: string;
+  url?: string;
+  name: string;
+}
+
+/** Strong keys by kind, e.g. { appstore: '1', domain: 'a.com' }. */
+function strongKeys(r: RivalLike): Record<string, string> {
+  const keys: Record<string, string> = {};
+  const ids = r.url ? storeIds(r.url) : {};
+  const appStoreId = r.appStoreId || ids.appStoreId;
+  if (appStoreId) keys.appstore = appStoreId;
+  if (ids.playId) keys.play = ids.playId;
+  if (ids.githubRepo) keys.github = ids.githubRepo;
+  if (r.url) {
+    const host = normaliseDomain(r.url);
+    if (host && !isSharedHost(host)) keys.domain = host;
+  }
+  return keys;
+}
+
+/** The one primary key used to merge candidates. */
+export function rivalKey(r: RivalLike): string {
+  const keys = strongKeys(r);
+  if (keys.appstore) return `appstore:${keys.appstore}`;
+  if (keys.play) return `play:${keys.play}`;
+  if (keys.github) return `github:${keys.github}`;
+  if (r.url && !keys.domain && normaliseDomain(r.url)) return `url:${normaliseUrl(r.url)}`;
+  if (keys.domain) return `domain:${keys.domain}`;
+  return `name:${normaliseName(r.name)}`;
+}
+
+/** Every strong key that applies; never a name key. */
+export function rivalKeys(r: RivalLike): string[] {
+  return Object.entries(strongKeys(r)).map(([kind, value]) => `${kind}:${value}`);
+}
+
+/** Same product: a shared strong key; else no conflicting strong key of one kind and equal names. */
+export function sameRival(a: RivalLike, b: RivalLike): boolean {
+  const ka = strongKeys(a);
+  const kb = strongKeys(b);
+  let conflict = false;
+  for (const kind of Object.keys(ka)) {
+    if (!(kind in kb)) continue;
+    if (ka[kind] === kb[kind]) return true;
+    conflict = true;
+  }
+  if (conflict) return false;
+  const na = normaliseName(a.name);
+  return na !== '' && na === normaliseName(b.name);
+}
