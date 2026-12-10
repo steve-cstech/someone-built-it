@@ -1,0 +1,51 @@
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { z } from 'zod';
+import { packagePath } from './paths.js';
+import type { Thresholds } from './types.js';
+
+export interface Config {
+  anthropicKey: string;
+  braveKey: string;
+  githubToken?: string;
+  cacheDir: string;
+  runsDir: string;
+  firstRunMarker: string;
+  thresholds: Thresholds;
+  /** Every non-empty configured key value, for redaction. */
+  secrets(): string[];
+}
+
+const thresholdsSchema = z.object({
+  crowdedDirectRivals: z.number().int().positive(),
+  crowdedFreeRatings: z.number().int().nonnegative(),
+  lowConfidenceMinPages: z.number().int().nonnegative(),
+});
+
+function loadThresholds(env: NodeJS.ProcessEnv): Thresholds {
+  const file = env.SBI_VERDICT_CONFIG ? resolve(env.SBI_VERDICT_CONFIG) : packagePath('verdict.config.json');
+  const parsed = thresholdsSchema.safeParse(JSON.parse(readFileSync(file, 'utf8')));
+  if (!parsed.success) throw new Error(`Invalid verdict config ${file}: ${parsed.error.issues[0]?.message ?? 'bad shape'}`);
+  return parsed.data;
+}
+
+function clean(value: string | undefined): string {
+  return (value ?? '').trim();
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const anthropicKey = clean(env.ANTHROPIC_API_KEY);
+  const braveKey = clean(env.BRAVE_SEARCH_API_KEY);
+  const githubToken = clean(env.GITHUB_TOKEN) || undefined;
+  return {
+    anthropicKey,
+    braveKey,
+    githubToken,
+    cacheDir: join(homedir(), '.cache', 'someone-built-it'),
+    runsDir: resolve('./runs'),
+    firstRunMarker: join(homedir(), '.config', 'someone-built-it', 'first-run'),
+    thresholds: loadThresholds(env),
+    secrets: () => [anthropicKey, braveKey, githubToken ?? ''].filter((s) => s.length > 0),
+  };
+}
