@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -64,17 +65,23 @@ export async function proposeRivals(
     label: PROPOSE_LABEL,
   });
 
-  const evidence = new Set(draft.evidence.map(normaliseUrl));
+  // Keyed by normalised url; the value is the evidence link as written, which is what gets stored.
+  const evidence = new Map<string, string>();
+  for (const link of draft.evidence) {
+    const key = normaliseUrl(link);
+    if (!evidence.has(key)) evidence.set(key, link);
+  }
   const rivals: DraftRival[] = [];
   const rejected: RejectedRival[] = [];
   for (const p of value.rivals) {
     if (!p.isProduct) continue;
-    if (!p.url || !evidence.has(normaliseUrl(p.url))) {
+    const link = p.url ? evidence.get(normaliseUrl(p.url)) : undefined;
+    if (!link) {
       rejected.push({ name: p.name, url: p.url ?? '', reason: NOT_IN_EVIDENCE });
       continue;
     }
-    const rival: DraftRival = { name: p.name, url: p.url, source: 'spreadsheet' };
-    const { appStoreId } = storeIds(p.url);
+    const rival: DraftRival = { name: p.name, url: link, source: 'spreadsheet' };
+    const { appStoreId } = storeIds(link);
     if (appStoreId) rival.appStoreId = appStoreId;
     if (!rivals.some((r) => sameRival(r, rival))) rivals.push(rival);
   }
@@ -103,12 +110,21 @@ function counting(model: ModelProvider): { model: ModelProvider; total: ModelUsa
 async function main(): Promise<void> {
   const { values, positionals } = parseArgs({
     args: process.argv.slice(2),
-    options: { out: { type: 'string', default: packagePath('benchmark/proposed.jsonl') } },
+    options: {
+      out: { type: 'string', default: packagePath('benchmark/proposed.jsonl') },
+      force: { type: 'boolean', default: false },
+    },
     allowPositionals: true,
   });
   const input = positionals[0];
   if (!input) {
-    console.error('Usage: npx tsx benchmark/propose-rivals.ts benchmark/drafts.jsonl --out benchmark/proposed.jsonl');
+    console.error('Usage: npx tsx benchmark/propose-rivals.ts benchmark/drafts.jsonl --out benchmark/proposed.jsonl [--force]');
+    process.exit(2);
+  }
+  // The output file is hand-edited during the review, so it is never overwritten by accident.
+  const outPath = resolve(values.out);
+  if (existsSync(outPath) && !values.force) {
+    console.error(`${values.out} already exists and may hold review edits. Use another --out, or --force to overwrite it.`);
     process.exit(2);
   }
   const cfg = loadConfig();
@@ -116,7 +132,7 @@ async function main(): Promise<void> {
   const drafts = loadDrafts(resolve(input));
 
   const out: DraftCase[] = [];
-  let failed = 0;
+  const failedIds: string[] = [];
   for (const draft of drafts) {
     console.log(`\n${draft.id}  ${draft.idea}`);
     try {
@@ -126,19 +142,20 @@ async function main(): Promise<void> {
       if (rivals.length === 0 && rejected.length === 0) console.log('  (no proposals)');
       out.push({ ...draft, known_rivals: rivals });
     } catch (err) {
-      failed++;
+      failedIds.push(draft.id);
       const message = err instanceof Error ? err.message : String(err);
       console.error(`  ! failed: ${redactSecrets(message, cfg.secrets())}`);
-      out.push({ ...draft, known_rivals: [] });
+      // Keep whatever the input row already held, so a failed row is not mistaken for "no rivals".
+      out.push(draft);
     }
   }
-  writeDrafts(resolve(values.out), out);
+  writeDrafts(outPath, out);
   const rivalCount = out.reduce((n, d) => n + d.known_rivals.length, 0);
   console.log(
-    `\n${out.length} rows written to ${values.out}; ${rivalCount} rivals proposed; ${failed} rows failed.` +
+    `\n${out.length} rows written to ${values.out}; ${rivalCount} rivals proposed; ${failedIds.length} rows failed${failedIds.length ? ` (${failedIds.join(', ')}); re-run those rows only` : ''}.` +
       `\nModel cost: $${total.usd.toFixed(4)} (${total.inputTokens} tokens in, ${total.outputTokens} out).`,
   );
-  if (failed > 0) process.exit(1);
+  if (failedIds.length > 0) process.exit(1);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

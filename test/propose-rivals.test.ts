@@ -62,7 +62,9 @@ describe('proposeRivals', () => {
     ]);
     const { rivals, rejected } = await proposeRivals(draft(['https://projectionlab.com/pricing']), model);
     expect(rejected).toEqual([]);
-    expect(rivals).toHaveLength(1);
+    expect(rivals).toEqual([
+      { name: 'ProjectionLab', url: 'https://projectionlab.com/pricing', source: 'spreadsheet' },
+    ]);
   });
 
   it('rejects a product with no url, since it cannot be checked against the evidence', async () => {
