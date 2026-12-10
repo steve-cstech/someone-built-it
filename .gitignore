@@ -6,3 +6,6 @@ benchmark/source/
 benchmark/drafts.jsonl
 benchmark/proposed.jsonl
 .cache/
+
+# spec source document
+Spec *.pdf
