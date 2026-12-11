@@ -426,7 +426,7 @@ Sources, both fetched 2026-12-11 through a summarising fetch tool, so exact word
 
 - Claude Code looks in `~/.claude/skills/<name>/SKILL.md` (personal, all projects), `.claude/skills/<name>/SKILL.md` (project, commit to share) and `<plugin>/skills/<name>/SKILL.md` (plugin). New skills are picked up live, and `/reload-skills` forces it.
 - This repository keeps the file at `skill/SKILL.md`. The specification says `name` must match the parent directory, so install by copying the folder under its skill name: `mkdir -p ~/.claude/skills && cp -R skill ~/.claude/skills/someone-built-it`. The Claude Code page says the directory name still invokes the skill when the frontmatter `name` differs, but it was not tried here.
-- `skill/` is listed in `package.json` `files`, so `npm install someone-built-it` carries it in `node_modules/someone-built-it/skill/` (it is 5 KB, and once the package is published it is the only way a person who got the tool from npm can find it; the package is not on npm yet). It is not a Claude Code plugin and has no marketplace entry: that route was not looked into. Unverified.
+- `skill/` is listed in `package.json` `files`, so `npm install someone-built-it` carries it in `node_modules/someone-built-it/skill/` (it is 5 KB, and once the package is published it is the only way a person who got the tool from npm can find it; the package is not published to npm). It is not a Claude Code plugin and has no marketplace entry: that route was not looked into. Unverified.
 
 ### The privacy sentence in the skill
 

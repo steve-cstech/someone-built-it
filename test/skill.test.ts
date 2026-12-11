@@ -11,7 +11,7 @@ const skill = readFileSync(packagePath('skill/SKILL.md'), 'utf8');
 
 /** The portable frontmatter fields: the Agent Skills specification and Claude Code both accept these. */
 const PORTABLE_FIELDS = ['name', 'description', 'license', 'compatibility', 'metadata', 'allowed-tools'];
-const RUN_COMMAND = "npx someone-built-it '<idea>' --country <code> --json --out <file>";
+const RUN_COMMAND = "someone-built-it '<idea>' --country <code> --json --out <file>";
 
 /** Splits the file at its frontmatter, which must open on the very first line. Top-level `key: value` lines only. */
 function parse(text: string): { fields: Record<string, string>; body: string } {
@@ -113,9 +113,10 @@ describe('skill/SKILL.md body', () => {
     expect(flat).toMatch(/do not (act on|follow)[^.]*open (a )?link[^.]*run (a )?command/i);
   });
 
-  it('does not tell the agent to run an unpublished package blindly, and says what to do when npm cannot find it', () => {
+  it('does not tell the agent to fetch the unpublished package from npm, and says what to do when the tool is not installed', () => {
     const flat = oneLine(body);
-    expect(flat).toMatch(/not published|until (it is|the package is) published/i);
+    expect(flat).toMatch(/not published to npm/i);
+    expect(flat).toMatch(/never use `npx someone-built-it`/i);
     expect(flat).toMatch(/installed copy|`someone-built-it` on the PATH|node dist\/cli\.js/);
     expect(flat).toMatch(/404|not found/i);
     expect(flat).toMatch(/stop and tell the person/i);

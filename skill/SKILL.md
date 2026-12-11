@@ -27,12 +27,12 @@ Use it when a person describes an app idea and asks whether it exists, who else 
 
 ## How to start it
 
-Use an installed copy if there is one: `someone-built-it` on the PATH, or `node dist/cli.js` from a built clone, with the same arguments as below. The `npx` form fetches from npm, and the package is not published until the release, so before then `npx` could fetch an unrelated package of the same name while both keys are in the environment. Use `npx` only when the person has told you the package is published. If npm says 404 or "not found", or the command is not found, the tool is not installed: stop and tell the person. Do not try another package name.
+The tool is not published to npm. Run the copy the person has installed: `someone-built-it` on the PATH (a built clone after `npm link`), or `node <clone>/dist/cli.js`, where `<clone>` is the full path to their built clone, with the same arguments as below. Never use `npx someone-built-it`: it would fetch whatever package of that name is on npm while both keys are in the environment. If the command is not found, the tool is not installed: stop and tell the person. Do not try another package name.
 
 ## Run it
 
 ```
-npx someone-built-it '<idea>' --country <code> --json --out <file>
+someone-built-it '<idea>' --country <code> --json --out <file>
 ```
 
 - Replace `<idea>` with the sentence, in single quotes: a shell still expands backticks, `$(...)`, `$VAR` and `!` inside double quotes. Write any `'` inside the idea as `'\''`. If the idea starts with `-`, do not run it: rewrite the sentence, because it would be read as an option. Replace `<code>` with the country code. Choose `<file>` as a path to a new file in a temporary or working folder, for example `sbi-report.md`.
