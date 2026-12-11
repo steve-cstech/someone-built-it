@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { buildReport } from '../src/report/build.js';
 import { renderJson } from '../src/report/json.js';
@@ -183,8 +184,8 @@ describe('renderMarkdown', () => {
     expect(md).not.toContain('[me](https://evil.example)');
     expect(md).not.toContain('<b>');
     expect(md).not.toContain('<i>');
-    expect(md).toContain('\\[best tool\\](https://evil.example)');
-    expect(md).toContain('\\[me\\](https://evil.example)');
+    expect(md).toContain('\\[best tool\\](https:\\/\\/evil.example)');
+    expect(md).toContain('\\[me\\](https:\\/\\/evil.example)');
   });
 
   it('contains no sentence about whether the idea will succeed', () => {
@@ -300,5 +301,86 @@ describe('renderJson', () => {
 
   it('ends with a newline', () => {
     expect(renderJson(report()).endsWith('\n')).toBe(true);
+  });
+});
+
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+
+function hostileReport(): Report {
+  const evil = 'Evil \u001b]0;pwned\u0007App \u202Egnp.exe';
+  const evidence = 'Tool \u001b[2J click \u009b31m here \u202E \u2066 \u200f';
+  const r = report({
+    rivals: [rival({ name: evil, evidence, facts: { price: `\u001b[31m£1`, based: 'UK\u0007' } }), rival({ name: evil, label: 'partial', evidence, url: 'https://p.example/' })],
+    earnings: [{ who: evil, amount: evidence, kind: 'verified', verifier: 'Str\u001bipe', url: 'https://maker.example/open' }],
+  });
+  return {
+    ...r,
+    idea: `idea ${evil}`,
+    unchecked: [{ what: evil, reason: evidence }],
+    verdictReason: `reason ${evidence}`,
+    model: 'm\u001b[2Jodel',
+    searchProvider: 's\u202Eearch',
+  };
+}
+
+describe('renderMarkdown: terminal escapes and bidi controls', () => {
+  it('writes no control character, escape sequence, or bidi override anywhere', () => {
+    const md = renderMarkdown(hostileReport());
+    expect(md).not.toMatch(CONTROL);
+    // The visible words around the removed characters are kept.
+    expect(md).toContain('Evil \\]0;pwnedApp gnp.exe');
+    expect(md).toContain('Tool \\[2J click 31m here');
+  });
+
+  it('still allows the newline between lines and keeps ordinary accents and the pound sign', () => {
+    const md = renderMarkdown(report({ rivals: [rival({ name: 'Café Résumé', facts: { price: '£12' } })] }));
+    expect(md).toContain('Café Résumé');
+    expect(md).toContain('£12');
+    expect(md.split('\n').length).toBeGreaterThan(10);
+  });
+});
+
+const PHISH = [
+  'see https://evil.example/phish now',
+  'see HTTP://evil.example/phish now',
+  'see www.evil.example now',
+  'see WWW.Evil.example now',
+  'mail x@evil.example now',
+  'see ftp://evil.example/x and mailto:x@evil.example',
+];
+
+function phishReport(line: string): Report {
+  const r = report({
+    rivals: [rival({ name: line, evidence: line, facts: { price: line, based: line } }), rival({ name: line, label: 'partial', evidence: line, url: 'https://p.example/' })],
+    earnings: [{ who: line, amount: line, kind: 'verified', verifier: line, url: 'https://maker.example/open' }],
+  });
+  return { ...r, idea: line, unchecked: [{ what: line, reason: line }] };
+}
+
+describe('renderMarkdown: bare addresses in free text are not made clickable', () => {
+  it.each(PHISH)('leaves the autolink triggers escaped in "%s"', (line) => {
+    // The page links are meant to be links, so their targets are set aside; what is left is free text.
+    const freeText = renderMarkdown(phishReport(line)).replace(/\]\([^)]*\)/g, ']');
+    // Every trigger (://, @, www.) is broken by a backslash escape, so a GFM viewer prints it as plain text.
+    expect(freeText).not.toMatch(/(^|[^\\])(:\/\/|@)/m);
+    expect(freeText).not.toMatch(/www\.[a-z]/i);
+  });
+
+  const hasPandoc = spawnSync('pandoc', ['--version']).status === 0;
+  it.skipIf(!hasPandoc).each(PHISH)('renders "%s" with no link other than the page links (pandoc, GFM)', (line) => {
+    const md = renderMarkdown(phishReport(line));
+    const out = spawnSync('pandoc', ['-f', 'gfm', '-t', 'html'], { input: md, encoding: 'utf8' });
+    expect(out.status).toBe(0);
+    const hrefs = [...out.stdout.matchAll(/<a href="([^"]*)"/g)].map((m) => m[1]);
+    const allowed = new Set(['https://claybook.example/pricing', 'https://p.example/', 'https://maker.example/open']);
+    expect(hrefs.filter((h) => !allowed.has(h as string))).toEqual([]);
+    expect(hrefs.length).toBeGreaterThan(0);
+  });
+
+  it('keeps the page links themselves', () => {
+    const md = renderMarkdown(phishReport(PHISH[0] as string));
+    expect(md).toContain('(https://claybook.example/pricing)');
+    expect(md).toContain('(https://maker.example/open)');
   });
 });

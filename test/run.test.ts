@@ -7,6 +7,8 @@ import { attachUsage, SchemaError, type CompleteRequest, type ModelProvider, typ
 import { FakeSearchProvider } from '../src/providers/search.js';
 import { createWebSource } from '../src/sources/web.js';
 import { defaultMaxPages, runPipeline, toRival, type RunOptions } from '../src/pipeline/run.js';
+import { renderJson } from '../src/report/json.js';
+import { renderMarkdown } from '../src/report/markdown.js';
 import { ReportSchema } from '../src/report/schema.js';
 import type { Candidate, Classification, OpenedPage, SearchHit } from '../src/types.js';
 import { loadReplay } from './helpers/replay.js';
@@ -297,13 +299,44 @@ describe('runPipeline with private addresses', () => {
         ],
       }),
     });
-    const { runDir } = await runPipeline(opts);
+    const { runDir, report } = await runPipeline(opts);
     expect(fetched).toEqual(['https://notes.example/compare']);
+    // Every refused address is also reported, so the report does not go quiet about it.
+    const refused = report.unchecked.filter((u) => u.reason.startsWith('not opened: not a public internet host'));
+    expect(refused.map((u) => u.what).sort()).toEqual([
+      'Intranet (http://10.0.0.5/app)',
+      'Local (http://localhost:8080/)',
+      'Loop (http://[::1]/)',
+      'Metadata (http://169.254.169.254/latest/meta-data/)',
+    ]);
+    expect(readFileSync(join(runDir, 'report.md'), 'utf8')).toContain('## What I could not check');
     const decisions = readFileSync(join(runDir, 'decisions.jsonl'), 'utf8');
     expect(decisions).toContain('"step":"candidates"');
     expect(decisions).toContain('169.254.169.254');
     expect(decisions).toContain('"step":"discover"');
     expect(decisions).toContain('http://10.0.0.5/app');
+  });
+});
+
+describe('runPipeline redacts secrets before the report is rendered', () => {
+  // A key with markdown punctuation: once escaped (`\\_`, `\\*`) a plain match on the key would miss it.
+  const key = 'sk-ant-api03-AbC_dEf-gh*ij';
+  const pageText = `${key} lets allotment holders swap spare seedlings with neighbours. Sign up free.`;
+
+  it('keeps the key out of the returned report, the JSON, report.md and the markdown the CLI prints', async () => {
+    const url = 'https://keyed.example/';
+    const { opts } = buildWorld({
+      hits: [worldHit(url, `${key} app`)],
+      pages: { [url]: worldPage(url, url, pageText) },
+      classify: () => ({ ...directReply(pageText), namedProducts: [] }),
+    });
+    const { report, runDir } = await runPipeline({ ...opts, secrets: [key] });
+    expect(report.direct).toHaveLength(1);
+    expect(report.direct[0]?.evidence).toContain('[REDACTED]');
+    for (const rendered of [renderMarkdown(report), renderJson(report), readFileSync(join(runDir, 'report.md'), 'utf8'), readFileSync(join(runDir, 'report.json'), 'utf8')]) {
+      expect(rendered).not.toContain('AbC');
+      expect(rendered).not.toContain('dEf');
+    }
   });
 });
 

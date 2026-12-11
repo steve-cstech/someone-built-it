@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { loadCases } from '../benchmark/cases.js';
-import { fetchLinkCheck, loadRuns, renderScoreTable, scoreRun } from '../benchmark/score.js';
+import { createLinkCheck, fetchLinkCheck, loadRuns, renderScoreTable, scoreRun } from '../benchmark/score.js';
 import type { Rival, RunResult } from '../src/types.js';
 
 const cases = loadCases(new URL('./fixtures/sample-cases.jsonl', import.meta.url).pathname);
@@ -126,57 +126,117 @@ describe('loadRuns and renderScoreTable', () => {
   });
 });
 
-describe('fetchLinkCheck against a local server', () => {
-  let server: Server;
-  let base = '';
+describe('link check reading pages', () => {
+  // No server: the real check refuses loopback, so the pages come from a stub fetch.
   let flakyHits = 0;
-  beforeAll(async () => {
-    server = createServer((req, res) => {
-      if (req.url === '/flaky') {
-        flakyHits += 1;
-        res.statusCode = flakyHits === 1 ? 503 : 200;
-        res.setHeader('content-type', 'text/html');
-        res.end('<p>Back again.</p>');
-      } else if (req.url === '/gone') {
-        flakyHits += 100;
-        res.statusCode = 404;
-        res.end('no');
-      } else {
-        res.setHeader('content-type', 'text/html');
-        res.end(
-          "<style>.x{content:'hidden style'}</style><script>var s = 'hidden script';</script>" +
-            '<p>It&#39;s a <b>rota</b>maker &amp; more.&nbsp;Fine.</p>',
-        );
-      }
-    });
-    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
-    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  });
-  afterAll(() => new Promise<void>((ok) => server.close(() => ok())));
+  const base = 'https://pages.example';
+  const stubPages = (async (input: string | URL | Request) => {
+    const path = new URL(String(input)).pathname;
+    const html = { status: 200, headers: { 'content-type': 'text/html' } };
+    if (path === '/flaky') {
+      flakyHits += 1;
+      return new Response('<p>Back again.</p>', { ...html, status: flakyHits === 1 ? 503 : 200 });
+    }
+    if (path === '/gone') {
+      flakyHits += 100;
+      return new Response('no', { status: 404 });
+    }
+    return new Response(
+      "<style>.x{content:'hidden style'}</style><script>var s = 'hidden script';</script>" + '<p>It&#39;s a <b>rota</b>maker &amp; more.&nbsp;Fine.</p>',
+      html,
+    );
+  }) as typeof fetch;
+  const check = createLinkCheck(stubPages);
 
   it('matches a sentence with a decoded apostrophe, ampersand and a tag inside a word', async () => {
-    expect(await fetchLinkCheck(`${base}/page`, "It's a rotamaker")).toBe(true);
-    expect(await fetchLinkCheck(`${base}/page`, 'maker & more. Fine.')).toBe(true);
-    expect(await fetchLinkCheck(`${base}/page`, 'rotamaker')).toBe(true);
+    expect(await check(`${base}/page`, "It's a rotamaker")).toBe(true);
+    expect(await check(`${base}/page`, 'maker & more. Fine.')).toBe(true);
+    expect(await check(`${base}/page`, 'rotamaker')).toBe(true);
   });
 
   it('does not match text that sits in script or style, or a sentence that is absent', async () => {
-    expect(await fetchLinkCheck(`${base}/page`, 'hidden script')).toBe(false);
-    expect(await fetchLinkCheck(`${base}/page`, 'hidden style')).toBe(false);
-    expect(await fetchLinkCheck(`${base}/page`, 'not on the page')).toBe(false);
+    expect(await check(`${base}/page`, 'hidden script')).toBe(false);
+    expect(await check(`${base}/page`, 'hidden style')).toBe(false);
+    expect(await check(`${base}/page`, 'not on the page')).toBe(false);
   });
 
   it('checks resolving only for an empty sentence, and fails a 404 without a retry', async () => {
-    expect(await fetchLinkCheck(`${base}/page`, '')).toBe(true);
+    expect(await check(`${base}/page`, '')).toBe(true);
     flakyHits = 0;
-    expect(await fetchLinkCheck(`${base}/gone`, '')).toBe(false);
+    expect(await check(`${base}/gone`, '')).toBe(false);
     expect(flakyHits).toBe(100);
   });
 
   it('retries once after a 503 before counting the link invalid', async () => {
     flakyHits = 0;
-    expect(await fetchLinkCheck(`${base}/flaky`, 'back again')).toBe(true);
+    expect(await check(`${base}/flaky`, 'back again')).toBe(true);
     expect(flakyHits).toBe(2);
+  });
+});
+
+describe('link check network safety', () => {
+  const seenUrls: string[] = [];
+  function stub(routes: Record<string, () => Response>): typeof fetch {
+    return (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      seenUrls.push(`${init?.redirect ?? 'follow'} ${url}`);
+      const route = routes[url];
+      return route ? route() : new Response('no', { status: 404 });
+    }) as typeof fetch;
+  }
+  const page = () => new Response('<p>Hello there.</p>', { status: 200, headers: { 'content-type': 'text/html' } });
+  const to = (location: string, status = 302) => () => new Response(null, { status, headers: { location } });
+  beforeEach(() => {
+    seenUrls.length = 0;
+  });
+
+  it.each(['http://169.254.169.254/latest/meta-data/', 'http://127.0.0.1:9/admin', 'http://10.0.0.1/', 'http://[::1]/', 'http://localhost/x', 'http://printer.local/'])(
+    'refuses a redirect to %s without requesting it, and does not retry',
+    async (target) => {
+      const check = createLinkCheck(stub({ 'https://rival.example/': to(target), [target]: page }));
+      expect(await check('https://rival.example/', 'Hello there.')).toBe(false);
+      expect(seenUrls).toEqual(['manual https://rival.example/']);
+    },
+  );
+
+  it.each(['http://127.0.0.1:1/direct', 'http://192.168.1.1/', 'ftp://x.example/'])('refuses %s as the address itself, without requesting it', async (url) => {
+    const check = createLinkCheck(stub({ [url]: page }));
+    expect(await check(url, '')).toBe(false);
+    expect(seenUrls).toEqual([]);
+  });
+
+  it('follows a public redirect by hand, one hop at a time, and finds the sentence on the last page', async () => {
+    const check = createLinkCheck(stub({ 'https://a.example/': to('/next'), 'https://a.example/next': to('https://b.example/end', 301), 'https://b.example/end': page }));
+    expect(await check('https://a.example/', 'hello there')).toBe(true);
+    expect(seenUrls).toEqual(['manual https://a.example/', 'manual https://a.example/next', 'manual https://b.example/end']);
+  });
+
+  it('gives up on a redirect loop without retrying', async () => {
+    const check = createLinkCheck(stub({ 'https://loop.example/': to('https://loop.example/') }));
+    expect(await check('https://loop.example/', '')).toBe(false);
+    expect(seenUrls.length).toBe(6);
+  });
+
+  describe('with the real guarded fetch', () => {
+    let internal: Server;
+    let base = '';
+    const logged: string[] = [];
+    beforeAll(async () => {
+      internal = createServer((req, res) => {
+        logged.push(`${req.method} ${req.url}`);
+        res.setHeader('content-type', 'text/html');
+        res.end('<p>internal</p>');
+      });
+      await new Promise<void>((ok) => internal.listen(0, '127.0.0.1', ok));
+      base = `http://127.0.0.1:${(internal.address() as AddressInfo).port}`;
+    });
+    afterAll(() => new Promise<void>((ok) => internal.close(() => ok())));
+
+    it('never connects to a loopback address (fetchLinkCheck)', async () => {
+      expect(await fetchLinkCheck(`${base}/direct`, '')).toBe(false);
+      expect(await fetchLinkCheck('http://localhost:1/x', '')).toBe(false);
+      expect(logged).toEqual([]);
+    });
   });
 });
 

@@ -1,5 +1,7 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
-import { applyLinkChecks, checkLinks, rivalUrl } from '../benchmark/check-links.js';
+import { applyLinkChecks, checkLinks, createStatusFetch, defaultFetch, rivalUrl } from '../benchmark/check-links.js';
 import type { DraftCase } from '../benchmark/cases.js';
 
 const cases: DraftCase[] = [
@@ -93,5 +95,46 @@ describe('applyLinkChecks', () => {
     const results = await checkLinks(cases, stub);
     applyLinkChecks(cases, results, '2026-12-10');
     expect(cases[0].known_rivals[0].checked_on).toBeUndefined();
+  });
+});
+
+describe('link check network safety', () => {
+  it('does not request a private or local address, and reports status 0', async () => {
+    const seen: string[] = [];
+    const impl = (async (input: string | URL | Request) => {
+      seen.push(String(input));
+      return new Response('x', { status: 200 });
+    }) as typeof fetch;
+    const status = createStatusFetch(impl);
+    for (const url of ['http://127.0.0.1/x', 'http://169.254.169.254/', 'http://10.0.0.1/', 'http://localhost/', 'http://[::1]/', 'file:///etc/passwd']) {
+      expect(await status(url), url).toEqual({ status: 0 });
+    }
+    expect(seen).toEqual([]);
+  });
+
+  it('still reports the status of a public address, and does not follow a redirect', async () => {
+    const seen: (string | undefined)[] = [];
+    const impl = (async (_input: string | URL | Request, init?: RequestInit) => {
+      seen.push(init?.redirect);
+      return new Response(null, { status: 301, headers: { location: 'http://127.0.0.1/' } });
+    }) as typeof fetch;
+    expect(await createStatusFetch(impl)('https://moved.example/')).toEqual({ status: 301 });
+    expect(seen).toEqual(['manual']);
+  });
+
+  it('the default fetch never connects to a loopback server', async () => {
+    const logged: string[] = [];
+    const server = createServer((req, res) => {
+      logged.push(req.url ?? '');
+      res.end('ok');
+    });
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    try {
+      const port = (server.address() as AddressInfo).port;
+      expect(await defaultFetch(`http://127.0.0.1:${port}/direct`)).toEqual({ status: 0 });
+      expect(logged).toEqual([]);
+    } finally {
+      await new Promise<void>((ok) => server.close(() => ok()));
+    }
   });
 });

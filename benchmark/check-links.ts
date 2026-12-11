@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { packagePath } from '../src/paths.js';
+import { fetchRefusal, guardedFetch, isRefusal } from '../src/sources/netguard.js';
 import { type Case, type DraftCase, type DraftRival, CASES_PATH, loadDrafts, writeCases } from './cases.js';
 
 export interface LinkResult {
@@ -25,16 +26,30 @@ export function rivalUrl(rival: DraftRival): string {
   return '';
 }
 
-/** Real fetch with a timeout and an honest User-Agent; a redirect counts as live, so it is not followed. */
-export const defaultFetch: StatusFetch = async (url) => {
-  const res = await fetch(url, {
-    redirect: 'manual',
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-    headers: { 'User-Agent': 'someone-built-it-link-check (+https://github.com/OWNER/someone-built-it)' },
-  });
-  await res.body?.cancel();
-  return { status: res.status };
-};
+/**
+ * A status check over `fetchImpl` with a timeout and an honest User-Agent; a redirect counts as live, so it is not followed.
+ * An address that is not a public internet host (a private IP literal, a local name, a name that resolves to a private
+ * address) is never requested and counts as status 0.
+ */
+export function createStatusFetch(fetchImpl: typeof fetch): StatusFetch {
+  return async (url) => {
+    if (fetchRefusal(url)) return { status: 0 };
+    try {
+      const res = await fetchImpl(url, {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        headers: { 'User-Agent': 'someone-built-it-link-check (+https://github.com/OWNER/someone-built-it)' },
+      });
+      await res.body?.cancel();
+      return { status: res.status };
+    } catch (err) {
+      if (isRefusal(err)) return { status: 0 };
+      throw err;
+    }
+  };
+}
+
+export const defaultFetch: StatusFetch = createStatusFetch(guardedFetch());
 
 /** Checks every rival's link. A thrown fetch error is status 0; a rival with no address is not ok. */
 export async function checkLinks(cases: DraftCase[], fetchStatus: StatusFetch): Promise<LinkResult[]> {

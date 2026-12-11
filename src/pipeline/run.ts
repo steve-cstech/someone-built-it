@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { mapLimit } from '../limit.js';
 import { rivalKey, storeIds } from '../match.js';
-import { redactSecrets } from '../redact.js';
+import { redactDeep, redactSecrets } from '../redact.js';
 import { usageOf, type CompleteRequest, type ModelProvider, type ModelUsage } from '../providers/model.js';
 import type { SearchProvider } from '../providers/search.js';
 import { renderJson } from '../report/json.js';
@@ -23,7 +23,7 @@ import type {
 } from '../types.js';
 import { classify, type ClassifyResult } from './classify.js';
 import { hostRefusal } from '../sources/netguard.js';
-import { openCandidates, OPEN_CONCURRENCY, toCandidates } from './open.js';
+import { addRefused, openCandidates, OPEN_CONCURRENCY, toCandidates } from './open.js';
 import { writeQueries } from './queries.js';
 import { searchAll } from './search.js';
 import { understand } from './understand.js';
@@ -135,10 +135,10 @@ export async function runPipeline(opts: RunOptions): Promise<RunResult> {
 
   say(`Searching (${queries.length} queries, ${opts.sources.length} sources)`);
   const searched = await searchAll(queries, opts.country, opts.sources, trail);
-  const candidates = toCandidates(searched.hits, trail);
+  const unchecked: Unchecked[] = [];
+  const candidates = toCandidates(searched.hits, trail, unchecked);
   say(`Found ${candidates.length} candidate products`);
 
-  const unchecked: Unchecked[] = [];
   const opened: { candidate: Candidate; page: OpenedPage }[] = [];
   const rivals: Rival[] = [];
 
@@ -208,6 +208,7 @@ export async function runPipeline(opts: RunOptions): Promise<RunResult> {
       const refusal = hostRefusal(named.url);
       if (refusal) {
         trail.decision('discover', named.url, { outcome: 'dropped', reason: refusal, foundOn: r.page.finalUrl });
+        addRefused(unchecked, named.name, named.url, refusal);
         continue;
       }
       const key = rivalKey({ url: named.url, name: named.name });
@@ -247,7 +248,9 @@ export async function runPipeline(opts: RunOptions): Promise<RunResult> {
     openedUrls.add(page.finalUrl);
   }
 
-  const report = buildReport({
+  // Secrets come out of the report's data before anything renders it: markdown escaping would change a key that
+  // contains `_` or `*`, and the markdown the CLI prints is not passed through the trail's redaction.
+  const report = redactDeep(buildReport({
     idea: opts.idea,
     understood: idea,
     country: opts.country,
@@ -261,7 +264,7 @@ export async function runPipeline(opts: RunOptions): Promise<RunResult> {
     thresholds: opts.thresholds,
     model: opts.model.model,
     searchProvider: opts.searchProvider.name,
-  });
+  }), opts.secrets);
 
   trail.report(renderMarkdown(report), renderJson(report));
   say(`Report written: ${report.direct.length} direct and ${report.partial.length} partial rivals`);

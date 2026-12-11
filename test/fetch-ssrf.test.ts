@@ -260,23 +260,39 @@ describe('robots.txt body is capped while streaming', () => {
     expect(await isAllowed('https://a.com/late', UA, impl, cache)).toBe(true);
   });
 
-  it('refuses an oversized Content-Length up front: the body is never read and the page counts as allowed', async () => {
-    let pulled = 0;
-    let cancelled = false;
+  it('reads only the first 512 KiB of a robots.txt whose Content-Length is over the cap, and still applies the rules in it', async () => {
+    const body = `User-agent: *\nDisallow: /secret\n${'#'.repeat(CAP + 100_000)}`;
+    const res = () => new Response(body, { status: 200, headers: { 'content-type': 'text/plain', 'content-length': String(body.length) } });
+    const impl = stubFetch({ 'https://a.com/robots.txt': res });
+    const cache = createRobotsCache();
+    // The same answer as the chunked path (no Content-Length): the declared size does not decide the outcome.
+    expect(await isAllowed('https://a.com/secret', UA, impl, cache)).toBe(false);
+    expect(await isAllowed('https://a.com/open', UA, impl, cache)).toBe(true);
+    const chunked = stubFetch({ 'https://a.com/robots.txt': () => new Response(new Blob([body]).stream(), { status: 200, headers: { 'content-type': 'text/plain' } }) });
+    expect(await isAllowed('https://a.com/secret', UA, chunked, createRobotsCache())).toBe(false);
+  });
+
+  it('ignores a rule that sits past the cap even when Content-Length declares the whole file', async () => {
+    const filler = `# ${'x'.repeat(1000)}\n`.repeat(Math.ceil((CAP + 4096) / 1003));
+    const body = `User-agent: *\nDisallow: /early\n${filler}Disallow: /late\n`;
+    const res = new Response(body, { status: 200, headers: { 'content-type': 'text/plain', 'content-length': String(body.length) } });
+    const cache = createRobotsCache();
+    const impl = stubFetch({ 'https://a.com/robots.txt': res });
+    expect(await isAllowed('https://a.com/early', UA, impl, cache)).toBe(false);
+    expect(await isAllowed('https://a.com/late', UA, impl, cache)).toBe(true);
+  });
+
+  it('stops reading a stream whose Content-Length is over the cap at the cap', async () => {
     const stream = new ReadableStream<Uint8Array>({
-      pull(controller) {
-        pulled += 1;
+      start(controller) {
         controller.enqueue(new TextEncoder().encode('User-agent: *\nDisallow: /\n'));
       },
-      cancel() {
-        cancelled = true;
+      pull(controller) {
+        controller.enqueue(new Uint8Array(64 * 1024).fill(35));
       },
     });
-    const res = new Response(stream, { status: 200, headers: { 'content-type': 'text/plain', 'content-length': String(CAP + 1) } });
-    const impl = stubFetch({ 'https://a.com/robots.txt': () => res });
-    expect(await isAllowed('https://a.com/x', UA, impl, createRobotsCache())).toBe(true);
-    expect(cancelled).toBe(true);
-    expect(pulled).toBeLessThanOrEqual(1);
+    const res = new Response(stream, { status: 200, headers: { 'content-type': 'text/plain', 'content-length': String(CAP * 10) } });
+    expect(await isAllowed('https://a.com/x', UA, stubFetch({ 'https://a.com/robots.txt': () => res }), createRobotsCache())).toBe(false);
   });
 
   it('accepts a Content-Length exactly at the cap', async () => {

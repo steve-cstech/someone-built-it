@@ -1,22 +1,10 @@
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { redactSecrets } from '../redact.js';
+import { redactSecrets, secretForms } from '../redact.js';
 import { urlHash } from '../sources/cache.js';
 import type { OpenedPage, Query, SearchHit, SourceId } from '../types.js';
 
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-
-/** Every form a key could take in text that reaches the trail: as is, percent-encoded, and JSON-escaped. */
-function secretForms(secrets: string[]): string[] {
-  const forms = new Set<string>();
-  for (const secret of secrets) {
-    if (!secret) continue;
-    forms.add(secret);
-    forms.add(encodeURIComponent(secret));
-    forms.add(JSON.stringify(secret).slice(1, -1));
-  }
-  return [...forms];
-}
 
 /** Makes any value JSON-safe: an Error becomes { name, message }, a bigint a string, a cycle "[Circular]". */
 function plain(value: unknown, seen = new WeakSet<object>()): unknown {

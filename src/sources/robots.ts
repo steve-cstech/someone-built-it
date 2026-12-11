@@ -44,15 +44,11 @@ async function fetchRobotsResponse(robotsUrl: string, userAgent: string, fetchIm
 }
 
 /**
- * The first MAX_ROBOTS_BYTES of the body, read as a stream so a huge or endless file is never held whole.
- * Undefined when the declared length is already over the cap (the caller treats that like a failed fetch).
+ * The first MAX_ROBOTS_BYTES of the body, read as a stream so a huge or endless file is never held whole. A declared
+ * Content-Length does not change what is read: an oversized file is cut at the cap like a chunked one, so its rules
+ * before the cap still apply and the outcome does not depend on a header.
  */
-async function readCapped(response: Response): Promise<string | undefined> {
-  const declared = Number(response.headers.get('content-length'));
-  if (response.headers.get('content-length') !== null && Number.isFinite(declared) && declared > MAX_ROBOTS_BYTES) {
-    response.body?.cancel().catch(() => undefined);
-    return undefined;
-  }
+async function readCapped(response: Response): Promise<string> {
   if (!response.body) return '';
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -80,7 +76,7 @@ async function loadRobots(origin: string, userAgent: string, fetchImpl: typeof f
     // A missing file (4xx) means no rules. The plan also counts a server error or a failed fetch as allowed.
     if (!response?.ok) return null;
     const body = await readCapped(response);
-    return body === undefined ? null : robotsParser(robotsUrl, body);
+    return robotsParser(robotsUrl, body);
   } catch {
     return null;
   }

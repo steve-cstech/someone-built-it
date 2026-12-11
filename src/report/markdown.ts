@@ -11,8 +11,17 @@ function longDate(iso: string): string {
   return m && month ? `${Number(m[3])} ${month} ${m[1]}` : iso;
 }
 
+/**
+ * Terminal and display controls: C0 and C1 control characters (ESC, BEL, CSI) and DEL, then the bidi controls that can
+ * reverse or hide text (ALM, LRM and RLM, the embeddings and overrides U+202A to U+202E, the isolates U+2066 to U+2069).
+ * The CLI prints the report to a terminal, where ESC starts a title change, a screen clear or a hyperlink.
+ * Whitespace is collapsed first, so tab and newline are already single spaces by the time this runs.
+ */
+// eslint-disable-next-line no-control-regex
+const DISPLAY_CONTROLS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
 function oneLine(text: string): string {
-  return text.replace(/\s+/g, ' ').trim();
+  return text.replace(/\s+/g, ' ').replace(DISPLAY_CONTROLS, '').trim();
 }
 
 /**
@@ -20,9 +29,15 @@ function oneLine(text: string): string {
  * Without this a page could smuggle a clickable link, emphasis or raw HTML into the report. The backslash is escaped
  * so it cannot cancel the escape after it, `<` `>` so no tag survives, and `&` so a typed "&lt;" is shown as typed
  * and not decoded into "<" by the viewer.
+ * A viewer that auto-links plain text (GitHub does) turns "https://x", "www.x" and "a@b" into links. Each trigger
+ * ("://", "www." and "@") is backslash-escaped too, so an address the run never opened is not clickable.
  */
 function text(value: string | undefined): string {
-  return oneLine(value ?? '').replace(/[\\[\]<>&`*_|~]/g, '\\$&');
+  return oneLine(value ?? '')
+    .replace(/[\\[\]<>&`*_|~]/g, '\\$&')
+    .replace(/:\/\//g, ':\\/\\/')
+    .replace(/www\./gi, (m) => `${m.slice(0, 3)}\\.`)
+    .replace(/@/g, '\\@');
 }
 
 /** One table cell: a single line with markdown and pipes escaped. */

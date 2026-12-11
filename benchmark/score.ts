@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util';
 import * as cheerio from 'cheerio';
 import { sameRival } from '../src/match.js';
 import { packagePath } from '../src/paths.js';
+import { fetchRefusal, guardedFetch, isRefusal } from '../src/sources/netguard.js';
 import type { Earning, Rival, RunResult } from '../src/types.js';
 import { type Case, loadCases, loadSplit } from './cases.js';
 
@@ -224,35 +225,60 @@ export function visibleText(html: string): string {
 
 type Attempt = { ok: true; html: string | null } | { ok: false; retry: boolean };
 
-async function attempt(url: string, wantText: boolean): Promise<Attempt> {
+const MAX_REDIRECTS = 5;
+
+/**
+ * One try at a link. A report address is a page the pipeline opened, but that page decides what it answers later, so
+ * the answer can be a redirect to a private address. Redirects are followed by hand, one hop per request, and every
+ * address (the first and each hop) is checked before it is requested; the fetch itself refuses a name that resolves to
+ * a private address. A refusal is not retried.
+ */
+async function attempt(url: string, wantText: boolean, fetchImpl: typeof fetch): Promise<Attempt> {
   try {
-    const res = await fetch(url, {
-      redirect: 'follow',
-      signal: AbortSignal.timeout(20_000),
-      headers: { 'User-Agent': 'someone-built-it-scorer (+https://github.com/OWNER/someone-built-it)' },
-    });
-    if (res.status < 200 || res.status >= 400) {
-      await res.body?.cancel();
-      // A rate limit or a server error may pass on a second try; a 404 will not.
-      return { ok: false, retry: res.status === 429 || res.status >= 500 };
+    const signal = AbortSignal.timeout(20_000);
+    let current = url;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+      if (fetchRefusal(current)) return { ok: false, retry: false };
+      const res = await fetchImpl(current, {
+        redirect: 'manual',
+        signal,
+        headers: { 'User-Agent': 'someone-built-it-scorer (+https://github.com/OWNER/someone-built-it)' },
+      });
+      const location = res.headers.get('location');
+      if (res.status >= 300 && res.status < 400 && location) {
+        await res.body?.cancel();
+        current = new URL(location, current).href;
+        continue;
+      }
+      if (res.status < 200 || res.status >= 400) {
+        await res.body?.cancel();
+        // A rate limit or a server error may pass on a second try; a 404 will not.
+        return { ok: false, retry: res.status === 429 || res.status >= 500 };
+      }
+      if (!wantText) {
+        await res.body?.cancel();
+        return { ok: true, html: null };
+      }
+      return { ok: true, html: await res.text() };
     }
-    if (!wantText) {
-      await res.body?.cancel();
-      return { ok: true, html: null };
-    }
-    return { ok: true, html: await res.text() };
-  } catch {
-    return { ok: false, retry: true };
+    return { ok: false, retry: false };
+  } catch (err) {
+    return { ok: false, retry: !isRefusal(err) };
   }
 }
 
-/** Real link check: the page loads and, when a sentence is given, the sentence appears in its text. A transient failure is tried once more. */
-export const fetchLinkCheck: ScoreOptions['linkCheck'] = async (url, sentence) => {
-  let result = await attempt(url, sentence !== '');
-  if (!result.ok && result.retry) result = await attempt(url, sentence !== '');
-  if (!result.ok) return false;
-  return result.html === null || visibleText(result.html).includes(squash(sentence));
-};
+/** A real link check over `fetchImpl`: the page loads and, when a sentence is given, the sentence appears in its text. A transient failure is tried once more. */
+export function createLinkCheck(fetchImpl: typeof fetch): ScoreOptions['linkCheck'] {
+  return async (url, sentence) => {
+    let result = await attempt(url, sentence !== '', fetchImpl);
+    if (!result.ok && result.retry) result = await attempt(url, sentence !== '', fetchImpl);
+    if (!result.ok) return false;
+    return result.html === null || visibleText(result.html).includes(squash(sentence));
+  };
+}
+
+/** The link check the scorer uses: public internet hosts only (src/sources/netguard.ts). */
+export const fetchLinkCheck: ScoreOptions['linkCheck'] = createLinkCheck(guardedFetch());
 
 async function main(): Promise<void> {
   const { values, positionals } = parseArgs({

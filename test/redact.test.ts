@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { redactSecrets } from '../src/redact.js';
+import { redactDeep, redactSecrets, secretForms } from '../src/redact.js';
 
 describe('redactSecrets', () => {
   it('replaces a key inside an error string', () => {
@@ -19,5 +19,25 @@ describe('redactSecrets', () => {
   it('treats regex characters in a secret literally', () => {
     expect(redactSecrets('key=a.b+c', ['a.b+c'])).toBe('key=[REDACTED]');
     expect(redactSecrets('key=aXb+c', ['a.b+c'])).toBe('key=aXb+c');
+  });
+});
+
+describe('secretForms', () => {
+  it('adds the percent-encoded and JSON-escaped forms and skips empty secrets', () => {
+    expect(secretForms(['a b"c', ''])).toEqual(['a b"c', 'a%20b%22c', 'a b\\"c']);
+  });
+});
+
+describe('redactDeep', () => {
+  const key = 'sk-ant-api03-AbC_dEf-gh*ij';
+  it('redacts every string in nested objects and arrays, and every object key, without touching other values', () => {
+    const input = { a: `x ${key}`, n: 3, ok: true, none: undefined, list: [`${key}`, { [key]: 'v', deep: encodeURIComponent(key) }] };
+    const out = redactDeep(input, [key]);
+    expect(JSON.stringify(out)).not.toContain('AbC');
+    expect(out).toEqual({ a: 'x [REDACTED]', n: 3, ok: true, none: undefined, list: ['[REDACTED]', { '[REDACTED]': 'v', deep: '[REDACTED]' }] });
+  });
+  it('returns the input unchanged when there are no secrets', () => {
+    const input = { a: 'x' };
+    expect(redactDeep(input, [])).toEqual(input);
   });
 });

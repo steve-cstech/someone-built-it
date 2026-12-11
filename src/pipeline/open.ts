@@ -72,20 +72,28 @@ function rank(key: string, chosenUrl: string): number {
   return 4;
 }
 
+/** Adds a refused address to `unchecked`, once per name and address. */
+export function addRefused(unchecked: Unchecked[], name: string, url: string, refusal: string): void {
+  const what = `${name} (${url})`;
+  if (!unchecked.some((u) => u.what === what)) unchecked.push({ what, reason: `not opened: ${refusal}` });
+}
+
 /**
  * One candidate per product. Hits are keyed with `rivalKey`, so `www.`, a trailing slash, `utm_*` and
  * http against https collapse (Review Focus 2) while a shared host (Reddit, YouTube, news) never merges
  * different pages. Hits that are not public http(s) hosts (localhost, *.local, *.internal, IP literals, other
- * schemes) are dropped and trailed. Order: (1) App Store, (2) web hits on a product-like page, (3) other web hits on a
+ * schemes) are dropped, trailed and, when `unchecked` is given, added to it with the reason (the report lists them
+ * under "What I could not check"). Order: (1) App Store, (2) web hits on a product-like page, (3) other web hits on a
  * product's own domain, (4) shared-host hits; first-seen order within a group.
  */
-export function toCandidates(hits: SearchHit[], trail?: TrailWriter): Candidate[] {
+export function toCandidates(hits: SearchHit[], trail?: TrailWriter, unchecked?: Unchecked[]): Candidate[] {
   const groups = new Map<string, SearchHit[]>();
   for (const hit of hits) {
     // Only public web hosts are candidates. The fetch step refuses private addresses again at connection time.
     const refusal = hostRefusal(hit.url);
     if (refusal) {
       trail?.decision('candidates', hit.url, { key: hit.title, outcome: 'dropped', reason: refusal });
+      if (unchecked) addRefused(unchecked, hit.title, hit.url, refusal);
       continue;
     }
     const key = rivalKey({ url: hit.url, name: hit.title, appStoreId: hit.appStoreId });

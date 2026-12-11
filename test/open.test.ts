@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openCandidates, toCandidates } from '../src/pipeline/open.js';
 import { TrailWriter } from '../src/trail/writer.js';
-import type { Candidate, OpenedPage, SearchHit, SourceId } from '../src/types.js';
+import type { Candidate, OpenedPage, SearchHit, SourceId, Unchecked } from '../src/types.js';
 
 function hit(url: string, over: Partial<SearchHit> = {}): SearchHit {
   return { title: url, url, snippet: '', source: 'web', query: 'q1', ...over };
@@ -169,6 +169,27 @@ describe('toCandidates: addresses that are not public web hosts', () => {
   it('drops them from a mixed list and keeps the rest in order', () => {
     const candidates = toCandidates([hit('http://10.0.0.1/'), hit('https://good.example/'), hit('http://localhost/x'), hit('https://also-good.example/')]);
     expect(candidates.map((c) => c.key)).toEqual(['domain:good.example', 'domain:also-good.example']);
+  });
+
+  it('lists each dropped address under what could not be checked, once, with the reason', () => {
+    const unchecked: Unchecked[] = [];
+    const candidates = toCandidates(
+      [
+        hit('http://localhost/', { title: 'Local' }),
+        hit('http://93.184.215.14/', { title: 'Bare IP' }),
+        hit('https://foo.internal/', { title: 'Foo' }),
+        hit('http://localhost/', { title: 'Local' }),
+        hit('https://acme.com/'),
+      ],
+      undefined,
+      unchecked,
+    );
+    expect(candidates.map((c) => c.key)).toEqual(['domain:acme.com']);
+    expect(unchecked).toEqual([
+      { what: 'Local (http://localhost/)', reason: 'not opened: not a public internet host (local name)' },
+      { what: 'Bare IP (http://93.184.215.14/)', reason: 'not opened: not a public internet host (IP address)' },
+      { what: 'Foo (https://foo.internal/)', reason: 'not opened: not a public internet host (local name)' },
+    ]);
   });
 
   it('records each dropped address in the trail as a decision', () => {
