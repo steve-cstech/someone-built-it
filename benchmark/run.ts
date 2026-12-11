@@ -31,6 +31,7 @@ export interface BenchOptions {
 /** Bad arguments: exit code 2. */
 export class BenchUsageError extends Error {}
 
+const DEFAULT_SCRIPT = 'benchmark/run.ts';
 const TRIAL_CASES = 5;
 /** Three failed runs in a row mean something a rerun will not fix (a bad key, no credit, no network). */
 const MAX_CONSECUTIVE_FAILURES = 3;
@@ -105,6 +106,10 @@ export interface BenchDeps {
   /** Configured key values, removed from everything written. */
   secrets: string[];
   today(): string;
+  /** The script the user ran, for the commands printed in messages. Default `benchmark/run.ts`. */
+  script?: string;
+  /** False for a run that opens no pages (the baseline), so the page-cache remarks are left out. Default true. */
+  usesPageCache?: boolean;
 }
 
 function describeError(err: unknown, secrets: string[]): string {
@@ -133,8 +138,8 @@ class FailedSpend {
   }
 }
 
-function commandFor(opts: BenchOptions, extra: string): string {
-  return `npx tsx benchmark/run.ts --split ${opts.split} --repeats ${opts.repeats} --label ${opts.label} --depth ${opts.depth} ${extra}`;
+function commandFor(opts: BenchOptions, extra: string, script: string): string {
+  return `npx tsx ${script} --split ${opts.split} --repeats ${opts.repeats} --label ${opts.label} --depth ${opts.depth} ${extra}`;
 }
 
 /** The stored copy: keys removed, and a run folder inside the working directory written relative to it so no home path is committed. */
@@ -157,7 +162,8 @@ function selectCases(opts: BenchOptions, deps: BenchDeps): Case[] {
 
 async function runTrial(opts: BenchOptions, cases: Case[], io: BenchIo, deps: BenchDeps): Promise<number> {
   const sample = cases.slice(0, TRIAL_CASES);
-  io.stdout(`Trial: the first ${sample.length} of ${cases.length} ${opts.split} cases, once each, each with an empty page cache.\n`);
+  const usesCache = deps.usesPageCache ?? true;
+  io.stdout(`Trial: the first ${sample.length} of ${cases.length} ${opts.split} cases, once each${usesCache ? ', each with an empty page cache' : ''}.\n`);
   io.stdout(`${'case'.padEnd(10)}${'model USD'.padStart(11)}${'search USD'.padStart(12)}${'total USD'.padStart(11)}${'searches'.padStart(10)}${'seconds'.padStart(9)}\n`);
   const done: RunResult[] = [];
   const failed = new FailedSpend();
@@ -185,8 +191,8 @@ async function runTrial(opts: BenchOptions, cases: Case[], io: BenchIo, deps: Be
       (failed.count > 0
         ? `${failed.count} failed trial run${failed.count === 1 ? '' : 's'} cost ${failed.describe()}, not in the estimate (it is the mean of the successful runs, so it may be low).\n`
         : '') +
-      `Repeats share the 24-hour page cache, so later repeats may cost less than this cold-cache figure (unverified).\n` +
-      `To run it: ${commandFor(opts, '--yes')}\n`,
+      (usesCache ? `Repeats share the 24-hour page cache, so later repeats may cost less than this cold-cache figure (unverified).\n` : '') +
+      `To run it: ${commandFor(opts, '--yes', deps.script ?? DEFAULT_SCRIPT)}\n`,
   );
   return EXIT.ok;
 }
@@ -245,8 +251,9 @@ export async function runBenchmark(opts: BenchOptions, io: BenchIo, deps: BenchD
     return EXIT.badArguments;
   }
   if (!opts.trial && !opts.yes) {
+    const script = deps.script ?? DEFAULT_SCRIPT;
     io.stderr(
-      `Refusing a ${heldBack ? 'held-back ' : ''}full run without --yes. Estimate the cost first with a 5-case trial:\n  ${commandFor({ ...opts, split: 'development' }, '--trial')}\nthen add --yes to run it:\n  ${commandFor(opts, '--yes')}\n`,
+      `Refusing a ${heldBack ? 'held-back ' : ''}full run without --yes. Estimate the cost first with a 5-case trial:\n  ${commandFor({ ...opts, split: 'development' }, '--trial', script)}\nthen add --yes to run it:\n  ${commandFor(opts, '--yes', script)}\n`,
     );
     return EXIT.badArguments;
   }

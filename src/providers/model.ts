@@ -19,10 +19,20 @@ export interface CompleteRequest<T> {
   validate?: (value: T) => string | undefined;
 }
 
+/** What a call that searches the web cost: `usd` already includes the per-search fee, and `searches` is how many were billed. */
+export interface WebSearchUsage extends ModelUsage {
+  searches: number;
+}
+
 export interface ModelProvider {
   readonly name: string;
   readonly model: string;
   complete<T>(req: CompleteRequest<T>): Promise<{ value: T; usage: ModelUsage }>;
+  /**
+   * Like `complete`, but the model may search the web first with the provider's own server-side search tool.
+   * Optional: only the benchmark's plain-search baseline needs it (Task 19).
+   */
+  completeWithWebSearch?<T>(req: CompleteRequest<T>): Promise<{ value: T; usage: WebSearchUsage }>;
 }
 
 /**
