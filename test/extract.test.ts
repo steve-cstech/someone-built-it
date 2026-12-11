@@ -184,6 +184,54 @@ describe('extractFacts', () => {
     },
   );
 
+  // A trailing group of a longer spaced number is not a count of its own ("1 200" is 1200, never 200).
+  it.each([
+    ['Count 1 200 Ratings', 200],
+    ['Count 1 234 567 Ratings', 567],
+    ['Count 1 234 567 Ratings', 234567],
+    ['Count 1\u202f234\u202f567 Ratings', 567],
+    ['Count 3 112 000 Ratings', 12000],
+    ['Count 12 000 123 Ratings', 123],
+    ['Count 2 500 Ratings', 500],
+  ])('does not take a slice cut off on the left: "%s" is not %i', async (text, count) => {
+    expect(await extractFacts(page(text), modelWith(reply({ ratingsCount: count })), trail)).toEqual({});
+  });
+
+  it.each([
+    ['Count 1 200 Ratings', 1200],
+    ['Count 1 234 567 Ratings', 1_234_567],
+    ['HiveLog 4.7 200 Ratings', 200],
+    ['HiveLog 4,7 200 Ratings', 200],
+    ['HiveLog 4.7 12 000 Ratings', 12000],
+    ['HiveLog 4.7 1.2K Ratings', 1200],
+  ])('still takes the whole count in "%s": %i', async (text, count) => {
+    expect(await extractFacts(page(text), modelWith(reply({ ratingsCount: count })), trail)).toEqual({ ratingsCount: count });
+  });
+
+  // A spaced "k" or "m" is a scale only when a ratings word follows; otherwise it is a unit or a word ("5 m ago").
+  it.each([
+    ['Updated 5 m ago', 5_000_000],
+    ['Within 1 m of the door', 1_000_000],
+    ['A 12 m\u00b2 room', 12_000_000],
+    ['Only 12 k\u010d', 12000],
+    ['Only 12k\u010d', 12000],
+    ['Take 12 k-12 students', 12000],
+  ])('does not take a scaled count from ordinary text: "%s"', async (text, count) => {
+    expect(await extractFacts(page(text), modelWith(reply({ ratingsCount: count })), trail)).toEqual({});
+  });
+
+  it.each(['12 k ratings', '12 K Ratings', '12 k reviews', '1.2 m ratings'])('still takes a spaced scale before a ratings word: "%s"', async (shown) => {
+    const count = shown.startsWith('1.2') ? 1_200_000 : 12000;
+    expect(await extractFacts(page(`HiveLog. ${shown}.`), modelWith(reply({ ratingsCount: count })), trail)).toEqual({ ratingsCount: count });
+  });
+
+  it('tells the model that 12K is 12000 and 1.2M is 1200000', async () => {
+    const { model, requests } = spy(reply());
+    await extractFacts(PAGE, model, trail);
+    expect(requests[0]?.system).toContain('12K is 12000');
+    expect(requests[0]?.system).toContain('1.2M is 1200000');
+  });
+
   it.each([
     ['UK', 'A ukulele tuner. Free.'],
     ['iOS', 'A kiosk app for stalls.'],

@@ -50,7 +50,7 @@ function systemPrompt(): string {
     '- `based`: where the maker is based, as the page states it. null if the page does not say.',
     '- `platform`: the platforms it runs on, as the page states them. null if the page does not say.',
     '- `lastUpdate`: the date of the latest update or release, as the page states it. null if the page does not say.',
-    '- `ratingsCount`: the number of ratings or reviews on a store page, as a whole number (12,000 Ratings is 12000). null if the page shows none.',
+    '- `ratingsCount`: the number of ratings or reviews on a store page, as a whole number (12,000 Ratings is 12000, 12K is 12000, 1.2M is 1200000). null if the page shows none.',
     '',
     'Every text answer (`price`, `based`, `platform`, `lastUpdate`) must be copied word for word from the page text. A text answer that is not on the page is thrown away.',
     '',
@@ -103,8 +103,14 @@ function writtenForms(n: number): string[] {
   return [...forms];
 }
 
+/** What may not follow a scale letter: a letter or digit of any script, or a superscript ("12 m\u00b2", "12 k\u010d"). */
+const NOT_WORD = '(?![\\p{L}\\p{N}\u00b2\u00b3])';
 /** A K or M (or "million", "thousand") straight after a number, with or without a space: the number is then scaled. */
-const SCALE_WORD = '(?:k|m|mn|mio|million|thousand)(?![a-z0-9])';
+const SCALE_WORD = `(?:k|m|mn|mio|million|thousand)${NOT_WORD}`;
+/** A spaced scale ("12 k", "1.2 m") is a count only when a ratings word follows: otherwise it is a unit or a word ("5 m ago"). */
+const RATINGS_WORD = '(?= ?(?:ratings?|reviews?|rated|votes?)(?![\\p{L}]))';
+/** One to three digits and a space, not themselves the tail of a longer number or a decimal: "1 " in "1 200", "234 " in "1 234 567". */
+const GROUP_BEFORE = "(?<!(?<![\\d.,'\u2019])\\d{1,3} )";
 
 /**
  * True when the page text shows this whole number as a number of its own, not as part of a longer one.
@@ -112,17 +118,35 @@ const SCALE_WORD = '(?:k|m|mn|mio|million|thousand)(?![a-z0-9])';
  * Abbreviations: "12K" and "1.2M" are accepted only for the integer they state (12000 for "12K", 1200000 for
  * "1.2M"), because `writtenForms` offers an abbreviated form only when it is exact. So 12500 is not found in "12K",
  * and 12 is not found in it either: a bare number followed by a scale word ("12K", "12 k", "12 million") is a scaled
- * number, not itself. Grouped digits ("12 000", "12\u00a0000", "12,000") must not be a slice of a longer grouped
- * number: no digit before, and nothing after that continues the groups ("12 000 000", "12,000 000", "12 000 123").
+ * number, not itself. The words "million", "mn", "mio" and "thousand" only reject the bare number; `writtenForms`
+ * never offers a "12 million" form, so a count written that way is dropped (the safe direction). A scale letter
+ * with a space before it must be followed by a ratings word, and none may be followed by another letter or a
+ * superscript.
+ *
+ * Grouped digits ("12 000", "12\u00a0000", "12,000") must not be a slice of a longer grouped number.
+ * - On the right: nothing after that continues the groups ("12 000 000", "12,000 000", "12 000 123"). This also drops
+ *   a real count that a space and three digits follow ("12,000 500 reviews"), the safe direction.
+ * - On the left: no digit before, and no digit plus a separator ("1,12,000"). A plain digit and space before is
+ *   allowed, because a star rating often sits right before the count ("4.7 12K Ratings"). But a match that starts with a
+ *   group of exactly three digits is a trailing group when one to three digits and a space come before it, so 200 is not found in
+ *   "1 200", and 567 and 234567 are not found in "1 234 567". The one exception is a decimal, "4.7 200 Ratings", where the digit
+ *   before the space follows a "." or ",". Where a star rating and a three-digit count cannot be told apart
+ *   ("4 200 Ratings"), the number is dropped.
  * (Every kind of space, no-break and narrow no-break included, is one plain space after `squash`.)
  */
 function numberOnPage(n: number, haystack: string): boolean {
   if (!Number.isInteger(n) || n < 0) return false;
   return writtenForms(n).some((form) => {
-    const tail = /[a-z]$/.test(form) ? '(?![a-z0-9])' : `(?!\\d)(?![.,]\\d)(?![ '’]\\d{3}(?!\\d))(?! ?${SCALE_WORD})`;
+    const scaled = /[a-z]$/.test(form);
+    const tail = scaled
+      ? form.includes(' ')
+        ? `${NOT_WORD}${RATINGS_WORD}`
+        : NOT_WORD
+      : `(?!\\d)(?![.,]\\d)(?![ '\u2019]\\d{3}(?!\\d))(?! ?${SCALE_WORD})`;
     // Not the end of a longer number: no digit just before, and no digit plus a separator just before ("1,12,000").
-    // A digit and a space is allowed: a star rating often sits right before the count ("4.7 12K Ratings").
-    return new RegExp(`(?<!\\d)(?<!\\d[.,'’])${escapeRegExp(form)}${tail}`).test(haystack);
+    // A digit and a space is allowed except before a bare three-digit group (see GROUP_BEFORE and the comment above).
+    const left = !scaled && /^\d{3}(?!\d)/.test(form) ? GROUP_BEFORE : '';
+    return new RegExp(`(?<!\\d)(?<!\\d[.,'\u2019])${left}${escapeRegExp(form)}${tail}`, 'u').test(haystack);
   });
 }
 
