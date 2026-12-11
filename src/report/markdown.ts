@@ -15,14 +15,29 @@ function oneLine(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-/** One table cell: a single line with pipes escaped. */
-function cell(text: string | undefined): string {
-  return oneLine(text ?? '').replace(/\|/g, '\\|');
+/**
+ * Free text from a page or the model, as one line with markdown syntax made literal.
+ * Without this a page could smuggle a clickable link, emphasis or raw HTML into the report.
+ */
+function text(value: string | undefined): string {
+  return oneLine(value ?? '').replace(/[\\[\]<>`*_|]/g, '\\$&');
+}
+
+/** One table cell: a single line with markdown and pipes escaped. */
+function cell(value: string | undefined): string {
+  return text(value);
 }
 
 function link(text: string, url: string): string {
   const label = oneLine(text).replace(/[[\]]/g, '\\$&');
-  const href = url.trim().replace(/\s/g, '%20').replace(/\(/g, '%28').replace(/\)/g, '%29');
+  const href = url
+    .trim()
+    .replace(/\s/g, '%20')
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29')
+    .replace(/\|/g, '%7C')
+    .replace(/</g, '%3C')
+    .replace(/>/g, '%3E');
   return `[${label}](${href})`;
 }
 
@@ -40,7 +55,7 @@ function directTable(rivals: Rival[]): string[] {
     '| --- | --- | --- | --- | --- |',
     ...rivals.map(
       (r) =>
-        `| ${cell(r.name)} | ${cell(r.facts.based)} | ${cell(r.facts.price)} | ${yesNo(r.facts.freeTier)} | ${cell(`“${r.evidence}” `)}${pageLink(r.url)} |`,
+        `| ${cell(r.name)} | ${cell(r.facts.based)} | ${cell(r.facts.price)} | ${yesNo(r.facts.freeTier)} | ${cell(`“${r.evidence}”`)} ${pageLink(r.url)} |`,
     ),
   ];
 }
@@ -54,10 +69,10 @@ function partialTable(rivals: Rival[]): string[] {
 }
 
 function earningLine(e: Earning): string {
-  const label = e.kind === 'verified' ? `verified by ${e.verifier ?? ''}`.trim() : 'self-reported';
+  const label = e.kind === 'verified' ? `verified by ${text(e.verifier)}`.trim() : 'self-reported';
   const team = e.teamSize === undefined ? '' : `, team of ${e.teamSize}`;
-  const figure = e.amount ? oneLine(e.amount) : 'figure not stated on the page';
-  return `- ${oneLine(e.who)}: ${figure} (${label}${team}) ${link('page', e.url)}`;
+  const figure = e.amount ? text(e.amount) : 'figure not stated on the page';
+  return `- ${text(e.who)}: ${figure} (${label}${team}) ${link('page', e.url)}`;
 }
 
 function flagNames(r: Report): string {
@@ -73,11 +88,11 @@ export function renderMarkdown(r: Report): string {
   const u = r.understood;
   const t = r.thresholds;
   const lines: string[] = [
-    `# Has someone built it? ${oneLine(r.idea)} (${r.country.toUpperCase()})`,
+    `# Has someone built it? ${text(r.idea)} (${r.country.toUpperCase()})`,
     '',
     `Verdict: ${r.verdict}`,
     `Checked ${longDate(r.checkedOn)} · ${r.pagesOpened} pages opened · ${r.sourcesUnavailable.length} sources unavailable`,
-    `Understood as: ${oneLine(u.job)} · for ${oneLine(u.audience)} · ${oneLine(u.where)} · ${oneLine(u.platform)}`,
+    `Understood as: ${text(u.job)} · for ${text(u.audience)} · ${text(u.where)} · ${text(u.platform)}`,
     '',
     `## Direct rivals (${r.direct.length})`,
     '',
@@ -93,7 +108,7 @@ export function renderMarkdown(r: Report): string {
     '',
     '## What I could not check',
     '',
-    ...r.unchecked.map((x) => `- ${oneLine(x.what)}: ${oneLine(x.reason)}`),
+    ...r.unchecked.map((x) => `- ${text(x.what)}: ${text(x.reason)}`),
     ...(r.cappedAt === undefined
       ? []
       : [`- Candidates beyond the page cap: the run stopped at the --max-pages cap (${r.cappedAt}), so later candidates were not opened`]),

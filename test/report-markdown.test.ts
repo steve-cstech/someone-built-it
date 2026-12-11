@@ -158,6 +158,35 @@ describe('renderMarkdown', () => {
     expect(md).toContain('(https://claybook.example/a_%28b%29)');
   });
 
+  it('keeps a space between the quoted evidence and the page link', () => {
+    const md = renderMarkdown(report());
+    const row = md.split('\n').find((l) => l.startsWith('| ClayBook'));
+    expect(row).toContain('” [claybook.example](');
+  });
+
+  it('keeps a pipe in a rival URL inside its table cell', () => {
+    const md = renderMarkdown(report({ rivals: [rival({ url: 'https://a.example/x?a=1|2&b=[x]' })] }));
+    const row = md.split('\n').find((l) => l.startsWith('| ClayBook'));
+    expect(row).toContain('(https://a.example/x?a=1%7C2&b=[x])');
+    expect(row?.replace(/\\\|/g, '').split('|')).toHaveLength(7);
+  });
+
+  it('does not let page text render as a link, emphasis or html', () => {
+    const evil = 'see [best tool](https://evil.example) and <b>bold</b> and `code` and *x*';
+    const md = renderMarkdown(
+      report({
+        rivals: [rival({ evidence: evil }), rival({ name: 'P', url: 'https://p.example/', label: 'partial', evidence: evil })],
+        earnings: [{ who: '[me](https://evil.example)', amount: '<i>$1</i>', kind: 'self-reported', url: 'https://m.example/' }],
+      }),
+    );
+    expect(md).not.toContain('[best tool](https://evil.example)');
+    expect(md).not.toContain('[me](https://evil.example)');
+    expect(md).not.toContain('<b>');
+    expect(md).not.toContain('<i>');
+    expect(md).toContain('\\[best tool\\](https://evil.example)');
+    expect(md).toContain('\\[me\\](https://evil.example)');
+  });
+
   it('contains no sentence about whether the idea will succeed', () => {
     const md = renderMarkdown(report()).toLowerCase();
     for (const word of ['succeed', 'success', 'will work', 'worth building', 'opportunity']) expect(md).not.toContain(word);
