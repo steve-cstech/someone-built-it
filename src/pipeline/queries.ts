@@ -121,10 +121,32 @@ function phrase(text: string): string {
  * and allow automated fetching (`EARNINGS_LISTING_SITES`), one at founders writing about their own revenue.
  */
 export function earningsQueries(idea: Idea): Query[] {
-  const job = phrase(idea.job) || phrase(idea.raw);
+  const words = keyWords(idea.job).length > 0 ? keyWords(idea.job) : keyWords(idea.raw);
+  const job = words.join(' ');
   const sites = EARNINGS_LISTING_SITES.map((site) => `site:${site}`).join(' OR ');
   return [
-    { text: `"${job}" ${sites}`, angle: 'job' },
-    { text: `"${job}" revenue indie founder`, angle: 'job' },
+    { text: `${job} ${sites}`, angle: 'job' },
+    { text: `${job} revenue indie founder`, angle: 'job' },
   ];
+}
+
+/** Words that carry no meaning in a search. */
+const FILLER: ReadonlySet<string> = new Set([
+  'a', 'an', 'and', 'or', 'the', 'to', 'of', 'for', 'in', 'on', 'at', 'by', 'with', 'from', 'into', 'their', 'your',
+  'its', 'who', 'that', 'which', 'get', 'gets', 'help', 'helps', 'let', 'lets', 'make', 'makes', 'is', 'are',
+]);
+/** At most this many key words go into an earnings query. */
+const EARNINGS_KEY_WORDS = 4;
+
+/**
+ * The first few meaningful words of a text, lower case, without quote marks or filler words. The earnings searches
+ * use these rather than the whole job in quotes: a quoted sentence such as "log hive inspections and get varroa
+ * treatment reminders" appears nowhere, so both searches came back empty on the third real run (11 Dec 2026).
+ */
+function keyWords(text: string): string[] {
+  return phrase(text)
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}'-]+/u)
+    .filter((w) => w.length > 0 && !FILLER.has(w))
+    .slice(0, EARNINGS_KEY_WORDS);
 }

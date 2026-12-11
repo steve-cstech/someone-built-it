@@ -125,12 +125,22 @@ function run(hits: SearchHit[], pages: OpenedPage[], replies: Record<string, unk
 }
 
 describe('earningsQueries', () => {
-  it('gives two fixed-template queries with the job angle', () => {
+  it('gives two fixed-template queries with the job angle, made of the job\'s key words', () => {
     const q = earningsQueries(IDEA);
     expect(q).toEqual([
-      { text: '"invoice dog walking clients" site:trustmrr.com', angle: 'job' },
-      { text: '"invoice dog walking clients" revenue indie founder', angle: 'job' },
+      { text: 'invoice dog walking clients site:trustmrr.com', angle: 'job' },
+      { text: 'invoice dog walking clients revenue indie founder', angle: 'job' },
     ]);
+  });
+
+  it('never quotes the job: a whole quoted sentence matched nothing on the third real run (11 Dec 2026)', () => {
+    for (const q of earningsQueries({ ...IDEA, job: 'send "pro forma" invoices' })) expect(q.text).not.toMatch(/["\u201c\u201d]/);
+  });
+
+  it('keeps at most 4 key words, dropping filler words, from a long job', () => {
+    const [listing, founder] = earningsQueries({ ...IDEA, job: 'log hive inspections and get varroa treatment reminders' });
+    expect(listing?.text).toBe('log hive inspections varroa site:trustmrr.com');
+    expect(founder?.text).toBe('log hive inspections varroa revenue indie founder');
   });
 
   it('searches only listing sites whose terms were read and allow it', () => {
@@ -139,13 +149,9 @@ describe('earningsQueries', () => {
     for (const { host } of EXCLUDED_LISTING_SITES) expect(listing?.text).not.toContain(host);
   });
 
-  it('takes quote marks out of the job so the phrase stays one phrase', () => {
-    const q = earningsQueries({ ...IDEA, job: 'send "pro forma" invoices' });
-    expect(q[0]?.text).toBe('"send pro forma invoices" site:trustmrr.com');
-  });
-
-  it('falls back to the idea as typed when the job is blank', () => {
-    expect(earningsQueries({ ...IDEA, job: '  ' })[1]?.text).toBe(`"${IDEA.raw}" revenue indie founder`);
+  it('falls back to the key words of the idea as typed when the job is blank', () => {
+    const q = earningsQueries({ ...IDEA, job: '  ', raw: 'An app for the invoicing of dog walkers' });
+    expect(q[1]?.text).toBe('app invoicing dog walkers revenue indie founder');
   });
 });
 
