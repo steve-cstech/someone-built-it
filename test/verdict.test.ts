@@ -87,6 +87,11 @@ describe('decideVerdict: the rules in order', () => {
     expect(decide({ direct: [rival(1, { isFree: true }, APP_STORE)] }).name).toBe('CONTESTED');
   });
 
+  it('a missing ratings count is not read as 0 even when the ratings threshold is 0', () => {
+    const v = decide({ direct: [rival(1, { isFree: true }, APP_STORE)], thresholds: { ...T, crowdedFreeRatings: 0 } });
+    expect(v.name).toBe('CONTESTED');
+  });
+
   it('rule 3: 1 to 4 direct rivals is CONTESTED, and the reason is singular for one', () => {
     expect(decide({ direct: rivals(4) }).reason).toBe('4 direct rivals with live product pages, 0 with a free tier: CONTESTED (rule 3)');
     expect(decide({ direct: rivals(1) }).reason).toBe('1 direct rival with live product pages, 0 with a free tier: CONTESTED (rule 3)');

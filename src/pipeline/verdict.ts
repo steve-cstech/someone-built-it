@@ -51,10 +51,10 @@ export function decideVerdict(input: VerdictInput): VerdictDecision {
     return { name: 'CROWDED', reason: `${counted}: CROWDED (rule 1)`, flags };
   }
   const bigFree = direct.find(
-    (r) => r.facts.isFree === true && (r.facts.ratingsCount ?? 0) >= t.crowdedFreeRatings && isStorePage(r.url),
+    (r) => r.facts.isFree === true && r.facts.ratingsCount !== undefined && r.facts.ratingsCount >= t.crowdedFreeRatings && isStorePage(r.url),
   );
   if (bigFree) {
-    const ratings = (bigFree.facts.ratingsCount ?? 0).toLocaleString('en-GB');
+    const ratings = (bigFree.facts.ratingsCount as number).toLocaleString('en-GB');
     return { name: 'CROWDED', reason: `${bigFree.name} is free with ${ratings} ratings on its store page${retry}: CROWDED (rule 2)`, flags };
   }
   if (direct.length >= 1) {
