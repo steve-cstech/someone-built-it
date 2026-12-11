@@ -146,7 +146,7 @@ describe('fetchPage: loading an HTML page', () => {
   });
 });
 
-describe('fetchPage: pages that cannot be used never throw (Review Focus 3)', () => {
+describe('fetchPage: pages that cannot be used never throw', () => {
   it('returns empty with the status for a 404', async () => {
     const result = await fetchPage('https://a.com/gone', opts(stubFetch({})));
     expect(result).toMatchObject({ empty: true, status: 404, text: '', links: [] });

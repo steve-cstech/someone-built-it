@@ -11,7 +11,7 @@ Sources (fetched 2026-12-10):
 - Structured outputs: https://platform.claude.com/docs/en/build-with-claude/structured-outputs.md
 - Claude API skill reference (cached copy dated 2026-11-03, used only for SDK call shapes): bundled `claude-api` skill, `typescript/claude-api/README.md` and `tool-use.md`.
 
-### Default model
+### Claude Opus 5.5
 
 - Model id: `claude-opus-5-5` (Claude Opus 5.5). The models overview says: "If you're unsure which model to use, start with Claude Opus 5.5 for most workloads." Same id on the Claude API; no date suffix.
 - Was `DEFAULT_MODEL` in `src/providers/anthropic.ts` until 11 Dec 2026; now available with `--model claude-opus-5-5`. See "Choosing the model".

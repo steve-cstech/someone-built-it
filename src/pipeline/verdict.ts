@@ -27,7 +27,7 @@ function isStorePage(url: string): boolean {
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
 /**
- * The verdict rules, in order (spec page 4):
+ * The verdict rules, in order:
  * 1. CROWDED: at least `crowdedDirectRivals` direct rivals with live product pages.
  * 2. CROWDED: a direct rival that is free (`isFree`, not merely a free tier) with at least `crowdedFreeRatings` ratings,
  *    read from a store page this run opened.

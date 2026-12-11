@@ -71,7 +71,7 @@ function userMessage(page: OpenedPage, text: string): string {
   ].join('\n');
 }
 
-/** Lower case with every run of whitespace collapsed to one space (the same normalisation classify uses). */
+/** Lower case with every run of whitespace collapsed to one space. Classify and earnings use it too. */
 export function squash(text: string): string {
   return text.replace(/\s+/g, ' ').trim().toLowerCase();
 }

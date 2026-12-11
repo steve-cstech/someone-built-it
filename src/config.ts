@@ -10,6 +10,8 @@ const pkg = JSON.parse(readFileSync(packagePath('package.json'), 'utf8')) as { v
 /** Sent with every page and robots.txt request, so site owners can see who is asking and where to read about it. */
 export const USER_AGENT = `someone-built-it/${pkg.version} (+${pkg.homepage})`;
 
+export const VERSION: string = pkg.version;
+
 /** The classify step sends at most this many characters of a page to the model, which bounds the cost of one call. */
 export const CLASSIFY_PAGE_CHARS = 20_000;
 /** ...and at most this many of the page's links, which the model needs to name other products with an address. */
@@ -18,7 +20,7 @@ export const CLASSIFY_MAX_LINKS = 200;
 export const CLASSIFY_MIN_EVIDENCE_CHARS = 20;
 
 /**
- * What each `--depth` does (spec: quick targets about 2 minutes, full opens more pages and checks more sources).
+ * What each `--depth` does: quick targets about 2 minutes, full opens more pages and checks more sources.
  * `maxPages` is the default for `--max-pages`; `queriesPerSource` is the most queries sent to any one source (the
  * user's own wording is always kept); `sources` are the places searched; `earnings` switches the earnings step.
  */

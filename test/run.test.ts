@@ -23,7 +23,7 @@ let runsDir: string;
 let fetchSpy: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   runsDir = mkdtempSync(join(tmpdir(), 'sbi-run-'));
-  // Review Focus: unit tests make no network call. Any use of the global fetch fails the test.
+  // Unit tests make no network call. Any use of the global fetch fails the test.
   fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('network call in a unit test'));
 });
 afterEach(() => {

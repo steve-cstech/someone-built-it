@@ -125,7 +125,6 @@ describe('createAppStoreSource', () => {
     expect(result.unavailable).toBeUndefined();
   });
 
-  // Review Focus 1
   it.each([403, 429])('a %i reply returns unavailable and no hits, without throwing, and stops spending calls', async (status) => {
     const { fetchImpl, urls } = stubFetch(() => new Response('throttled', { status }));
     const result = await run(createAppStoreSource(fetchImpl).search([q('a'), q('b'), q('c')], 'gb'));
@@ -135,9 +134,8 @@ describe('createAppStoreSource', () => {
     expect(result.calls).toBe(1);
   });
 
-  // Review Focus 1
   it('a 5xx reply is unavailable too, and a later query that works still yields its hits', async () => {
-    const { fetchImpl } = stubFetch((url, call) => (call === 1 ? new Response('down', { status: 503 }) : json({ resultCount: 1, results: [app(4, 'Delta')] })));
+    const { fetchImpl } = stubFetch((_url, call) => (call === 1 ? new Response('down', { status: 503 }) : json({ resultCount: 1, results: [app(4, 'Delta')] })));
     const result = await run(createAppStoreSource(fetchImpl).search([q('a'), q('b')], 'gb'));
     expect(result.hits.map((h) => h.appStoreId)).toEqual(['4']);
     expect(result.unavailable).toMatch(/^appstore: 1 of 2 searches failed \(.*503/);

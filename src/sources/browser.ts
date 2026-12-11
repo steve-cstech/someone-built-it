@@ -2,6 +2,7 @@ import type { OpenedPage, Unchecked } from '../types.js';
 import { failedPage, fetchPage, HTML_TYPES, MIN_TEXT_CHARS, parseHtml, refusedPage, type FetchOptions } from './fetch.js';
 import { fetchRefusal, guardedFetch } from './netguard.js';
 import { isAllowed, ROBOTS_TIMEOUT_MS } from './robots.js';
+import { errorReason } from './source.js';
 
 /**
  * The optional headless browser (`--browser`). A page whose plain fetch loaded an HTML body (2xx) but held almost no
@@ -190,11 +191,6 @@ export type BrowserFetch = typeof fetchPage & {
   close(): Promise<void>;
 };
 
-function short(err: unknown): string {
-  const message = err instanceof Error ? err.message : String(err);
-  return message.replace(/\s+/g, ' ').trim().slice(0, 200) || 'unknown error';
-}
-
 /** The result of `work`, or undefined once `ms` have passed (the work is then left to finish or fail unseen). */
 function withDeadline<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
   let timer: NodeJS.Timeout | undefined;
@@ -271,7 +267,7 @@ export function createBrowserFetch(fallback: typeof fetchPage, deps: BrowserDeps
       try {
         return await chromium.launch({ headless: true, proxy: { server: UNREACHABLE_PROXY }, args: LAUNCH_ARGS });
       } catch (err) {
-        note(BROWSER_NOT_STARTED_NOTE, short(err));
+        note(BROWSER_NOT_STARTED_NOTE, errorReason(err));
         return undefined;
       }
     })();

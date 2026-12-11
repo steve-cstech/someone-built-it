@@ -204,7 +204,7 @@ describe('createGitHubSource', () => {
     expect((calls[0]?.url.searchParams.get('q') ?? '').length).toBeLessThanOrEqual(256);
   });
 
-  describe('rate limits and errors (Review Focus 1)', () => {
+  describe('rate limits and errors', () => {
     it('reports the source unavailable on a 403 with x-ratelimit-remaining 0, stops, and names the reset time and the token', async () => {
       const { fetchImpl, calls } = stubFetch(() =>
         json({ message: 'API rate limit exceeded' }, 403, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1796985600' }),

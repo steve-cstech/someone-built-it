@@ -4,7 +4,7 @@ import { hostRefusal } from '../sources/netguard.js';
 import type { TrailWriter } from '../trail/writer.js';
 import type { Candidate, OpenedPage, SearchHit, Unchecked } from '../types.js';
 
-/** At most this many pages in flight, and at least this long between two requests to one host (spec: quick targets about 2 minutes). */
+/** At most this many pages in flight, and at least this long between two requests to one host (quick targets about 2 minutes). */
 export const OPEN_CONCURRENCY = 6;
 export const MIN_HOST_GAP_MS = 1000;
 

@@ -68,7 +68,6 @@ describe('createWebSource', () => {
     expect(result.unavailable).toBeUndefined();
   });
 
-  // Review Focus 1
   it('a provider that throws 429 on every call returns unavailable and no hits, without throwing', async () => {
     const provider = new ThrowingProvider(new SearchProviderError('429 Too Many Requests', 429, true));
     const result = await createWebSource(provider).search([q('a'), q('b'), q('c')], 'gb');

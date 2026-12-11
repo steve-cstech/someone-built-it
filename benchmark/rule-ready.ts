@@ -7,7 +7,7 @@ export const MIN_EXAMPLES = 5;
 /**
  * Release gate for `docs/rival-rule.md`, which is the classify system prompt. Returns the problems
  * that would put working notes or an unfinished file in front of the model (empty means ready).
- * Run it before any classify benchmark and at release: `npm run check:rule`.
+ * Run it after any edit to the rule: `npm run check:rule`.
  */
 export function ruleProblems(text: string): string[] {
   const problems: string[] = [];

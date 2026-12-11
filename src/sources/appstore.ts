@@ -1,9 +1,8 @@
 import type { Country, Query, SearchHit } from '../types.js';
-import type { Source, SourceResult } from './source.js';
+import { errorReason, sleep, snippetOf, type Source, type SourceResult } from './source.js';
 
 const SEARCH_URL = 'https://itunes.apple.com/search';
 const RESULTS_PER_QUERY = 10;
-const SNIPPET_MAX = 300;
 const REQUEST_TIMEOUT_MS = 15_000;
 // Apple documents "approximately 20 calls per minute (subject to change)" (docs/providers.md).
 // One call every 3 seconds keeps every 60 second window at 20 calls or fewer.
@@ -21,17 +20,6 @@ class AppStoreError extends Error {
   }
 }
 
-function reason(err: unknown): string {
-  const message = err instanceof Error ? err.message : String(err);
-  return message.replace(/\s+/g, ' ').trim().slice(0, 200) || 'unknown error';
-}
-
-function snippetOf(description: unknown): string {
-  if (typeof description !== 'string') return '';
-  const flat = description.replace(/\s+/g, ' ').trim();
-  return flat.length <= SNIPPET_MAX ? flat : `${flat.slice(0, SNIPPET_MAX - 1).trimEnd()}…`;
-}
-
 function toHit(raw: unknown, query: string): SearchHit | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined;
   const r = raw as Record<string, unknown>;
@@ -47,10 +35,6 @@ function toHit(raw: unknown, query: string): SearchHit | undefined {
     query,
     appStoreId: id,
   };
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /**
@@ -79,7 +63,7 @@ export function createAppStoreSource(fetchImpl: typeof fetch = fetch): Source {
       // redirect: 'error': the guarded fetch checks one address per call, so a redirect must not be followed inside it.
       res = await fetchImpl(url, { headers: { Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     } catch (err) {
-      throw new AppStoreError(reason(err), false);
+      throw new AppStoreError(errorReason(err), false);
     }
     if (!res.ok) {
       throw new AppStoreError(`${res.status} ${res.statusText}`.trim(), res.status === 403 || res.status === 429);
@@ -126,7 +110,7 @@ export function createAppStoreSource(fetchImpl: typeof fetch = fetch): Source {
         } catch (err) {
           failures += 1;
           consecutive += 1;
-          const why = reason(err);
+          const why = errorReason(err);
           firstReason ??= why;
           perQuery.push({ query: query.text, hits: [], error: why });
           if (err instanceof AppStoreError && err.fatal) break;

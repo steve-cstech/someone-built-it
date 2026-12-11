@@ -11,7 +11,7 @@ function hit(url: string, over: Partial<SearchHit> = {}): SearchHit {
 }
 
 describe('toCandidates', () => {
-  it('collapses www, scheme, trailing slash, utm and path differences on one site into one candidate whose url is the site root (Review Focus 2)', () => {
+  it('collapses www, scheme, trailing slash, utm and path differences on one site into one candidate whose url is the site root', () => {
     const candidates = toCandidates([
       hit('https://a.com/blog/post'),
       hit('http://www.a.com/'),

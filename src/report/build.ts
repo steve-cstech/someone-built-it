@@ -18,7 +18,7 @@ export class UnverifiedEarningError extends Error {
   }
 }
 
-/** Every report says this (spec: Google Play has no official search). */
+/** Every report says this: Google Play has no official search. */
 export const GOOGLE_PLAY_NOTE: Unchecked = {
   what: 'Google Play',
   reason: 'no official search. Store pages were opened only where the web linked to them',
@@ -54,7 +54,7 @@ function copyFacts(facts: Rival['facts']): Rival['facts'] {
 
 export const BROADENED_RETRY_NOTE = 'after the broadened retry';
 
-/** The spec's OPEN verdict means "none found after the broadened retry"; a verdict that rests on it says so. */
+/** The OPEN verdict means "none found after the broadened retry"; a verdict that rests on it says so. */
 function withRetryNote(reason: string, ran: boolean): string {
   return ran && !reason.includes(BROADENED_RETRY_NOTE) ? `${reason} (${BROADENED_RETRY_NOTE})` : reason;
 }

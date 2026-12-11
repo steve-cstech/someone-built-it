@@ -3,13 +3,12 @@ import { redactSecrets, secretForms } from '../redact.js';
 import type { Query, QueryAngle, SearchHit } from '../types.js';
 import { readBody } from './fetch.js';
 import { guardedFetch, hostRefusal } from './netguard.js';
-import type { Source, SourceResult } from './source.js';
+import { errorReason, sleep, snippetOf, type Source, type SourceResult } from './source.js';
 
 const SEARCH_URL = 'https://api.github.com/search/repositories';
 const API_VERSION = '2022-11-28';
 const RESULTS_PER_QUERY = 10;
 const QUERY_MAX = 256;
-const SNIPPET_MAX = 300;
 const REQUEST_TIMEOUT_MS = 15_000;
 // A ten-item search reply is well under 100 KB; anything near this is not a GitHub reply.
 const MAX_REPLY_BYTES = 1024 * 1024;
@@ -36,14 +35,7 @@ class GitHubError extends Error {
 /** A failure reason for the report and trail. The token is taken out: an error message can echo the request header. */
 function reason(err: unknown, token?: string): string {
   const message = err instanceof Error ? err.message : String(err);
-  const clean = token ? redactSecrets(message, secretForms([token])) : message;
-  return clean.replace(/\s+/g, ' ').trim().slice(0, 200) || 'unknown error';
-}
-
-function snippetOf(description: unknown): string {
-  if (typeof description !== 'string') return '';
-  const flat = description.replace(/\s+/g, ' ').trim();
-  return flat.length <= SNIPPET_MAX ? flat : `${flat.slice(0, SNIPPET_MAX - 1).trimEnd()}…`;
+  return errorReason(token ? redactSecrets(message, secretForms([token])) : message);
 }
 
 /**
@@ -93,10 +85,6 @@ function toHit(raw: unknown, query: string): SearchHit | undefined {
     source: 'github',
     query,
   };
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function resetNote(res: Response): string {

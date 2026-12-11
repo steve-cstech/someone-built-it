@@ -47,7 +47,7 @@ function cli(args: string[], env: Record<string, string> = {}, opts: { stubNetwo
 
 const KEYS = { ANTHROPIC_API_KEY: 'sk-ant-test-stub-key', BRAVE_SEARCH_API_KEY: 'brave-test-stub-key' };
 
-describe('argument checks (Review Focus 5): exit 2 with a one-line message, before any key check or provider call', () => {
+describe('argument checks: exit 2 with a one-line message, before any key check or provider call', () => {
   it.each([
     ['a three-letter country', [IDEA, '--country', 'gbr'], /country/i],
     ['a one-letter country', [IDEA, '--country', 'g'], /country/i],

@@ -1,4 +1,4 @@
-import type { Source } from '../sources/source.js';
+import { errorReason, type Source } from '../sources/source.js';
 import type { TrailWriter } from '../trail/writer.js';
 import type { Country, Query, SearchHit, SourceId } from '../types.js';
 
@@ -18,11 +18,6 @@ export interface SearchStepResult {
 
 const BILLED_SOURCES: ReadonlySet<SourceId> = new Set<SourceId>(['web']);
 
-function reason(err: unknown): string {
-  const message = err instanceof Error ? err.message : String(err);
-  return message.replace(/\s+/g, ' ').trim().slice(0, 200) || 'unknown error';
-}
-
 /**
  * Runs every query against every source (the sources in parallel), and records each query and each
  * source's reply to each query in the trail. A source that fails is listed as unavailable; the others go on.
@@ -36,7 +31,7 @@ export async function searchAll(queries: Query[], country: Country, sources: Sou
         return await source.search(queries, country);
       } catch (err) {
         // A source is meant to report its own failures; this guards the run against one that does not.
-        return { hits: [], calls: 0, perQuery: [], unavailable: `${source.id}: ${reason(err)}` };
+        return { hits: [], calls: 0, perQuery: [], unavailable: `${source.id}: ${errorReason(err)}` };
       }
     }),
   );

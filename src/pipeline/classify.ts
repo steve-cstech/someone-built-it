@@ -5,6 +5,7 @@ import { normaliseUrl, rivalKey } from '../match.js';
 import { packagePath } from '../paths.js';
 import { SchemaError, type ModelProvider } from '../providers/model.js';
 import type { TrailWriter } from '../trail/writer.js';
+import { squash } from './extract.js';
 import type { Candidate, Classification, Country, Idea, NamedProduct, OpenedPage, Unchecked } from '../types.js';
 
 export const EVIDENCE_NOT_FOUND = 'classification evidence not found on page';
@@ -24,11 +25,6 @@ type Reply = z.infer<typeof classifySchema>;
 
 function ruleText(): string {
   return readFileSync(packagePath('docs/rival-rule.md'), 'utf8').trim();
-}
-
-/** Lower case with every run of whitespace collapsed to one space. */
-function squash(text: string): string {
-  return text.replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
 /** Computed in code, from the liveness choice stated in docs/rival-rule.md. */

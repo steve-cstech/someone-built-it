@@ -82,7 +82,7 @@ describe('TrailWriter', () => {
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(pageFixture);
   });
 
-  it('redacts a key value in decision data (Review Focus 4)', () => {
+  it('redacts a key value in decision data', () => {
     const trail = new TrailWriter(runsDir, 'run-5', [KEY]);
     trail.decision('understand', 'idea', {
       error: `401 from provider, header x-api-key: ${KEY}`,

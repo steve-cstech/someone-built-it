@@ -37,7 +37,7 @@ import { understand } from './understand.js';
 /** What the report's "What I could not check" calls a retry that did not run. */
 const BROADENED_RETRY = 'broadened retry';
 
-/** Spec: --max-pages is 40 for quick and 120 for full (`DEPTHS`). */
+/** The `--max-pages` default for a depth (`DEPTHS`). */
 export function defaultMaxPages(depth: Depth): number {
   return DEPTHS[depth].maxPages;
 }
@@ -71,7 +71,7 @@ export interface RunOptions {
   runsDir: string;
   secrets: string[];
   thresholds: Thresholds;
-  /** Classify calls in flight at once. Default 6 (spec: at most 6 requests in flight). */
+  /** Classify calls in flight at once. Default 6. */
   concurrency?: number;
   onProgress?: (line: string) => void;
   /**

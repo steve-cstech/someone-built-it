@@ -3,8 +3,7 @@ import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CommanderError, Command, InvalidArgumentError, Option } from 'commander';
-import { DEPTHS, loadConfig, USER_AGENT, type Config } from './config.js';
-import { VERSION } from './index.js';
+import { DEPTHS, loadConfig, USER_AGENT, VERSION, type Config } from './config.js';
 import { runPipeline } from './pipeline/run.js';
 import { showPrivacyNoticeOnce } from './privacy.js';
 import { createAnthropicProvider, DEFAULT_MODEL, KNOWN_MODELS } from './providers/anthropic.js';
@@ -218,7 +217,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     .addOption(new Option('--depth <depth>', 'quick targets about 2 minutes; full opens more pages and also searches GitHub').choices(['quick', 'full']).default('quick'))
     .option('--json', 'print the report as JSON instead of markdown', false)
     .option('--out <file>', 'write the markdown report to a file (with --json, the JSON goes to <file>.json)')
-    .option('--max-pages <n>', 'most pages to open (default 40 for quick, 120 for full)', parseMaxPages)
+    .option('--max-pages <n>', `most pages to open (default ${DEPTHS.quick.maxPages} for quick, ${DEPTHS.full.maxPages} for full)`, parseMaxPages)
     .option('--browser', 'retry pages that load with no text in a headless browser (needs the optional playwright package)', false)
     .option('--model <id>', `the Claude model to run on: ${KNOWN_MODELS.join(', ')} (default ${DEFAULT_MODEL}, or SBI_MODEL)`)
     .addOption(new Option('--record <dir>', 'save the model replies, search hits and pages of this run for offline replay').hideHelp())

@@ -26,13 +26,22 @@ export interface Source {
   search(queries: Query[], country: Country): Promise<SourceResult>;
 }
 
-/** Thrown by a source's setup or by tests; a source's search() reports this as `unavailable` rather than throwing. */
-export class SourceUnavailable extends Error {
-  constructor(
-    readonly sourceId: SourceId,
-    reason: string,
-  ) {
-    super(`${sourceId}: ${reason}`);
-    this.name = 'SourceUnavailable';
-  }
+const REASON_MAX = 200;
+const SNIPPET_MAX = 300;
+
+/** A failure as one line for the report and trail: whitespace collapsed, at most 200 characters. */
+export function errorReason(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  return message.replace(/\s+/g, ' ').trim().slice(0, REASON_MAX) || 'unknown error';
+}
+
+/** A search hit's description as one line of at most 300 characters; anything that is not a string is ''. */
+export function snippetOf(description: unknown): string {
+  if (typeof description !== 'string') return '';
+  const flat = description.replace(/\s+/g, ' ').trim();
+  return flat.length <= SNIPPET_MAX ? flat : `${flat.slice(0, SNIPPET_MAX - 1).trimEnd()}…`;
+}
+
+export function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }

@@ -1,15 +1,10 @@
 import { SearchProviderError, type SearchProvider } from '../providers/search.js';
 import type { Country, Query, SearchHit } from '../types.js';
-import type { Source, SourceResult } from './source.js';
+import { errorReason, type Source, type SourceResult } from './source.js';
 
 const RESULTS_PER_QUERY = 10;
 // A provider that is down fails every call, each after a long timeout; stop paying that wait.
 const MAX_CONSECUTIVE_FAILURES = 3;
-
-function reason(err: unknown): string {
-  const message = err instanceof Error ? err.message : String(err);
-  return message.replace(/\s+/g, ' ').trim().slice(0, 200) || 'unknown error';
-}
 
 export function createWebSource(provider: SearchProvider): Source {
   return {
@@ -38,7 +33,7 @@ export function createWebSource(provider: SearchProvider): Source {
         } catch (err) {
           failures += 1;
           consecutive += 1;
-          const why = reason(err);
+          const why = errorReason(err);
           firstReason ??= why;
           perQuery.push({ query: query.text, hits: [], error: why });
           // A bad key or a used-up quota fails every later call too; do not pay for them.
