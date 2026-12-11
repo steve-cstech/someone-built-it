@@ -23,10 +23,11 @@ export const EXPECTED_LINKS = 493;
 export const EXPECTED_SITES = 104;
 
 /**
- * Link figures for a spreadsheet. `occurrences` counts links in the evidence cells before any
- * de-duplication (a link shown as both a cell's text and its hyperlink target counts once for that
- * cell); `distinctPerRow` is what the drafts keep, each link once per row; `sites` is the number of
- * distinct hosts among the kept links, ignoring a leading `www.`.
+ * Link figures for a spreadsheet. `occurrences` counts links in the evidence cells per cell: a link
+ * is counted once for each cell it appears in (a link repeated within one cell, or shown as both the
+ * cell's text and its hyperlink target, counts once for that cell), but the same link in two columns
+ * of a row counts twice; `distinctPerRow` is what the drafts keep, each link once per row; `sites` is
+ * the number of distinct hostnames among the kept links, ignoring a leading `www.` and a trailing dot.
  */
 export interface LinkStats {
   occurrences: number;
@@ -34,18 +35,25 @@ export interface LinkStats {
   sites: number;
 }
 
+export interface LinkCountReport {
+  ok: boolean;
+  /** `info` for a clean run, `warn` for a mismatch with the spec, `error` for no links at all. */
+  level: 'info' | 'warn' | 'error';
+  message: string;
+}
+
 /** Says whether the link figures are acceptable; no links at all is a failure, a mismatch with the spec a warning. */
-export function linkCountReport(stats: LinkStats): { ok: boolean; message: string } {
+export function linkCountReport(stats: LinkStats): LinkCountReport {
   const { occurrences, distinctPerRow, sites } = stats;
-  if (occurrences === 0) return { ok: false, message: 'ERROR: 0 evidence links found; the evidence columns are wrong.' };
+  if (occurrences === 0) return { ok: false, level: 'error', message: 'ERROR: 0 evidence links found; the evidence columns are wrong.' };
   const summary =
     `${occurrences} link occurrences in the evidence columns (spec: ${EXPECTED_LINKS}); ` +
     `${distinctPerRow} distinct links kept (each link once per row); ` +
     `${sites} distinct sites (spec: ${EXPECTED_SITES}).`;
   if (occurrences !== EXPECTED_LINKS || sites !== EXPECTED_SITES) {
-    return { ok: true, message: `WARNING: ${summary}` };
+    return { ok: true, level: 'warn', message: `WARNING: ${summary}` };
   }
-  return { ok: true, message: `Link figures match the spec: ${summary}` };
+  return { ok: true, level: 'info', message: `Link figures match the spec: ${summary}` };
 }
 
 function linksIn(text: string): string[] {
@@ -65,7 +73,7 @@ function cellLinks(cell: ExcelJS.Cell): string[] {
 
 function siteOf(link: string): string {
   try {
-    return new URL(link).hostname.toLowerCase().replace(/^www\./, '');
+    return new URL(link).hostname.toLowerCase().replace(/\.$/, '').replace(/^www\./, '');
   } catch {
     return link;
   }
@@ -154,7 +162,9 @@ async function main(): Promise<void> {
   writeDrafts(resolve(values.out), drafts);
   console.log(`${drafts.length} drafts written to ${values.out}.`);
   const report = linkCountReport(stats);
-  if (report.ok) {
+  if (report.level === 'info') {
+    console.log(report.message);
+  } else if (report.ok) {
     console.warn(report.message);
   } else {
     console.error(report.message);

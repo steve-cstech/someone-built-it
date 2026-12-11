@@ -155,6 +155,28 @@ describe('readDraftCases', () => {
     expect(stats).toEqual({ occurrences: 1, distinctPerRow: 1, sites: 1 });
   });
 
+  it('counts a link repeated within one cell once, but the same link in two columns of a row twice', async () => {
+    const path = join(dir, 'repeat.xlsx');
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Scored table');
+    ws.addRow(['ID', 'Opportunity', 'Who has the problem', 'Gap: link', 'Spend: link']);
+    ws.addRow(['C1', 'Idea', 'People', 'https://rep.example/x https://rep.example/x', 'https://rep.example/x']);
+    await wb.xlsx.writeFile(path);
+    const { stats } = await readDraftCases(path);
+    expect(stats).toEqual({ occurrences: 2, distinctPerRow: 1, sites: 1 });
+  });
+
+  it('treats a trailing dot on a hostname as the same site', async () => {
+    const path = join(dir, 'dot.xlsx');
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Scored table');
+    ws.addRow(['ID', 'Opportunity', 'Who has the problem', 'Gap: link']);
+    ws.addRow(['D1', 'Idea', 'People', 'https://dot.example./a https://dot.example/b']);
+    await wb.xlsx.writeFile(path);
+    const { stats } = await readDraftCases(path);
+    expect(stats.sites).toBe(1);
+  });
+
   it('keeps buildDraftCases returning just the drafts', async () => {
     const drafts = await buildDraftCases(xlsx);
     const { drafts: same } = await readDraftCases(xlsx);
@@ -166,7 +188,9 @@ describe('linkCountReport', () => {
   const matching: LinkStats = { occurrences: EXPECTED_LINKS, distinctPerRow: 316, sites: EXPECTED_SITES };
 
   it('fails on zero link occurrences', () => {
-    expect(linkCountReport({ occurrences: 0, distinctPerRow: 0, sites: 0 }).ok).toBe(false);
+    const report = linkCountReport({ occurrences: 0, distinctPerRow: 0, sites: 0 });
+    expect(report.ok).toBe(false);
+    expect(report.level).toBe('error');
   });
 
   it('reports occurrences against the spec, distinct links per row and sites together', () => {
@@ -179,6 +203,7 @@ describe('linkCountReport', () => {
   it('does not warn when occurrences and sites match, even though the distinct count differs', () => {
     const report = linkCountReport(matching);
     expect(report.ok).toBe(true);
+    expect(report.level).toBe('info');
     expect(report.message).not.toMatch(/WARNING|ERROR/);
   });
 
@@ -186,12 +211,14 @@ describe('linkCountReport', () => {
     const report = linkCountReport({ ...matching, occurrences: EXPECTED_LINKS - 1 });
     expect(report.ok).toBe(true);
     expect(report.message).toMatch(/WARNING/);
+    expect(report.level).toBe('warn');
     expect(report.message).toContain(`${EXPECTED_LINKS - 1} link occurrences`);
   });
 
   it('warns, without failing, when the site count differs from the spec', () => {
     const report = linkCountReport({ ...matching, sites: EXPECTED_SITES + 1 });
     expect(report.ok).toBe(true);
+    expect(report.level).toBe('warn');
     expect(report.message).toMatch(/WARNING/);
   });
 });
