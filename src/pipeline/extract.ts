@@ -106,12 +106,29 @@ function numberOnPage(n: number, haystack: string): boolean {
   if (!Number.isInteger(n) || n < 0) return false;
   return writtenForms(n).some((form) => {
     const tail = /[a-z]$/.test(form) ? '(?![a-z0-9])' : '(?!\\d)(?![.,]\\d)';
-    return new RegExp(`(?<!\\d)(?<!\\d[.,'’ ])${escapeRegExp(form)}${tail}`).test(haystack);
+    // Not the end of a longer number: no digit just before, and no digit plus a separator just before ("1,12,000").
+    // A digit and a space is allowed: a star rating often sits right before the count ("4.7 12K Ratings").
+    return new RegExp(`(?<!\\d)(?<!\\d[.,'’])${escapeRegExp(form)}${tail}`).test(haystack);
   });
 }
 
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+
 /**
- * Reads the facts the report's tables show, from one opened page. A text fact that is not on the page is dropped
+ * True when the page text holds this text answer as whole words, not inside a longer word ("iOS" in "kiosk").
+ * Only an edge that is itself a letter or digit is checked, so "$4.99" and "£29.99 one-off" still match as written.
+ */
+function textOnPage(clean: string, haystack: string): boolean {
+  const needle = squash(clean);
+  if (needle === '') return false;
+  const chars = [...needle];
+  const before = WORD_CHAR.test(chars[0]!) ? '(?<![\\p{L}\\p{N}])' : '';
+  const after = WORD_CHAR.test(chars[chars.length - 1]!) ? '(?![\\p{L}\\p{N}])' : '';
+  return new RegExp(`${before}${escapeRegExp(needle)}${after}`, 'u').test(haystack);
+}
+
+/**
+ * Reads the facts the report's tables show, from one opened page. A text fact that is not on the page (as whole words) is dropped
  * and not retried: asking again would only invite a better-sounding guess. `ratingsCount` is held to the same
  * standard (the number must be written on the page), because CROWDED rule 2 rests on it. `isFree` and `freeTier`
  * are judgements the model makes from the page and cannot be checked as text.
@@ -135,7 +152,7 @@ export async function extractFacts(page: OpenedPage, model: ModelProvider, trail
     if (given === null) continue;
     const clean = given.trim();
     if (clean === '') continue;
-    if (!haystack.includes(squash(clean))) {
+    if (!textOnPage(clean, haystack)) {
       dropped.push(field);
       continue;
     }

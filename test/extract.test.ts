@@ -108,6 +108,43 @@ describe('extractFacts', () => {
     expect(await extractFacts(page(`HiveLog. ${shown}.`), modelWith(reply({ ratingsCount: count })), trail)).toEqual({ ratingsCount: count });
   });
 
+  it.each([
+    'HiveLog 4.7 12K Ratings Free',
+    'HiveLog 4.7 out of 5 12,000 Ratings',
+    'Rating 4.7 12,000 ratings',
+    'HiveLog Free #4 12K Ratings',
+    'HiveLog Free 4.7 out of 5 12 000 Ratings',
+    'HiveLog 4.7 12000 Ratings',
+    'HiveLog 4.7 12.000 Bewertungen',
+  ])('keeps a ratingsCount when a star rating comes right before it: "%s"', async (text) => {
+    expect(await extractFacts(page(text), modelWith(reply({ ratingsCount: 12000 })), trail)).toEqual({ ratingsCount: 12000 });
+  });
+
+  it.each(['Version 1,12,000 Ratings', 'Build 1.12.000 Ratings', 'Count 112000 Ratings', 'Count 1112 000 Ratings'])(
+    'still does not take 12000 out of a longer number: "%s"',
+    async (text) => {
+      expect(await extractFacts(page(text), modelWith(reply({ ratingsCount: 12000 })), trail)).toEqual({});
+    },
+  );
+
+  it.each([
+    ['UK', 'A ukulele tuner. Free.'],
+    ['iOS', 'A kiosk app for stalls.'],
+    ['Free', 'Carefree logging for keepers.'],
+    ['$4.99', 'From $4.995 a month.'],
+  ])('does not verify a text answer "%s" by a word it is only part of: "%s"', async (given, text) => {
+    expect(await extractFacts(page(text), modelWith(reply({ platform: given })), trail)).toEqual({});
+  });
+
+  it.each([
+    ['UK', 'Made in the UK. A bulk tool.'],
+    ['iOS', 'Runs on iOS, Android.'],
+    ['£29.99 one-off', 'Buy for £29.99 one-off, keep it.'],
+    ['$4.99', '($4.99)'],
+  ])('still keeps a text answer "%s" that stands as its own words: "%s"', async (given, text) => {
+    expect(await extractFacts(page(text), modelWith(reply({ platform: given })), trail)).toEqual({ platform: given });
+  });
+
   it('drops a ratingsCount that appears nowhere on the page, because the verdict rests on it', async () => {
     const store = page('HiveLog. Free. 4.7 out of 5. 1,200 Ratings.');
     expect(await extractFacts(store, modelWith(reply({ ratingsCount: 12000, isFree: true })), trail)).toEqual({ isFree: true });
