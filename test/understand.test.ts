@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { FakeModelProvider, SchemaError } from '../src/providers/model.js';
 import { understand } from '../src/pipeline/understand.js';
 
-const SENTENCE = 'An app that lets allotment holders swap spare seedlings with neighbours';
+const SENTENCE = 'A web tool that helps bell ringers schedule weekly practice nights';
 
 describe('understand', () => {
   it('returns the canned fields with raw copied in from the input', async () => {
@@ -12,10 +12,10 @@ describe('understand', () => {
           'understand',
           [
             {
-              job: 'swap spare seedlings',
-              audience: 'allotment holders',
+              job: 'schedule practice nights',
+              audience: 'bell ringers',
               where: 'unspecified',
-              platform: 'app',
+              platform: 'web tool',
             },
           ],
         ],
@@ -24,10 +24,10 @@ describe('understand', () => {
     const idea = await understand(SENTENCE, 'gb', model);
     expect(idea).toEqual({
       raw: SENTENCE,
-      job: 'swap spare seedlings',
-      audience: 'allotment holders',
+      job: 'schedule practice nights',
+      audience: 'bell ringers',
       where: 'unspecified',
-      platform: 'app',
+      platform: 'web tool',
     });
   });
 
@@ -37,24 +37,24 @@ describe('understand', () => {
         [
           'understand',
           [
-            { job: 'swap seedlings', audience: 'allotment holders', where: 'unspecified' },
-            { job: 'swap seedlings', audience: 'allotment holders', where: 'unspecified', platform: 'app' },
+            { job: 'schedule practice nights', audience: 'bell ringers', where: 'unspecified' },
+            { job: 'schedule practice nights', audience: 'bell ringers', where: 'unspecified', platform: 'web tool' },
           ],
         ],
       ]),
     );
     const idea = await understand(SENTENCE, 'gb', model);
-    expect(idea.platform).toBe('app');
+    expect(idea.platform).toBe('web tool');
   });
 
   it('throws SchemaError when platform is missing twice', async () => {
-    const bad = { job: 'swap seedlings', audience: 'allotment holders', where: 'unspecified' };
+    const bad = { job: 'schedule practice nights', audience: 'bell ringers', where: 'unspecified' };
     const model = new FakeModelProvider(new Map([['understand', [bad, bad]]]));
     await expect(understand(SENTENCE, 'gb', model)).rejects.toBeInstanceOf(SchemaError);
   });
 
   it('treats a blank field as a schema failure rather than passing it on', async () => {
-    const blank = { job: '  ', audience: 'allotment holders', where: 'unspecified', platform: 'app' };
+    const blank = { job: '  ', audience: 'bell ringers', where: 'unspecified', platform: 'web tool' };
     const model = new FakeModelProvider(new Map([['understand', [blank, blank]]]));
     await expect(understand(SENTENCE, 'gb', model)).rejects.toBeInstanceOf(SchemaError);
   });
