@@ -39,18 +39,13 @@ export interface BuildInput {
   thresholds: Thresholds;
   model: string;
   searchProvider: string;
-  verdict?: { name: VerdictName; reason: string; flags: Flags };
+  /** From `decideVerdict` (src/pipeline/verdict.ts). Required: a report without a verdict is not built. */
+  verdict: { name: VerdictName; reason: string; flags: Flags };
   /** True when the broadened retry ran. The verdict reason then says so. */
   broadenedRetry?: boolean;
   /** ISO date to stamp on the report. Only tests set it; the default is today. */
   today?: string;
 }
-
-const PLACEHOLDER_VERDICT = {
-  name: 'OPEN ON THESE SOURCES' as VerdictName,
-  reason: 'verdict rules arrive in milestone 4',
-  flags: { freeIncumbent: false, someoneSmallEarns: false, lowConfidence: false },
-};
 
 /** Drops keys whose value is undefined, and copies nothing else: a missing fact stays missing (rule 4). */
 function copyFacts(facts: Rival['facts']): Rival['facts'] {
@@ -65,6 +60,8 @@ function withRetryNote(reason: string, ran: boolean): string {
 }
 
 export function buildReport(input: BuildInput): Report {
+  // Plain JavaScript callers and `as` casts can still leave it out; a report with an invented verdict would break rule 3.
+  if (!input.verdict) throw new Error('buildReport needs a verdict: decide it with decideVerdict');
   // Rule 1: full addresses, never domains.
   const opened = new Set([...input.openedUrls].map(normaliseUrl));
   for (const r of input.rivals) {
@@ -91,7 +88,7 @@ export function buildReport(input: BuildInput): Report {
   }
   if (!unchecked.some((u) => u.what === GOOGLE_PLAY_NOTE.what)) unchecked.push({ ...GOOGLE_PLAY_NOTE });
 
-  const verdict = input.verdict ?? PLACEHOLDER_VERDICT;
+  const verdict = input.verdict;
   const report: Report = {
     idea: input.idea,
     understood: { ...input.understood },

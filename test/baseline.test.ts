@@ -65,6 +65,14 @@ describe('runBaseline', () => {
     expect(() => ReportSchema.parse(report)).not.toThrow();
   });
 
+  it('says in the report that it applies no verdict rules, so its OPEN verdict is not read as a finding', async () => {
+    const { model } = fakeModel([{ name: 'Cable Nest', url: 'https://cablenest.example/' }]);
+    const { report } = await runBaseline(aCase(), model, { thresholds, today: '2026-12-11' });
+    expect(report.direct).toHaveLength(1);
+    expect(report.verdictReason).toMatch(/^no verdict: .*not a finding/);
+    expect(report.flags.lowConfidence).toBe(true);
+  });
+
   it('sends exactly the plan instruction as the system text and the idea as the user message', async () => {
     const { model, calls } = fakeModel([]);
     await runBaseline(aCase(), model, { thresholds });

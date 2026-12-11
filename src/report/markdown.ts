@@ -97,29 +97,30 @@ function partialTable(rivals: Rival[]): string[] {
   ];
 }
 
+/** `- <who>: <kind> revenue of <amount> (<verifier>, team of N) <link>`; the parenthesis holds only what the page gave. */
 function earningLine(e: Earning): string {
-  const label = e.kind === 'verified' ? `verified by ${text(e.verifier)}`.trim() : 'self-reported';
-  const team = e.teamSize === undefined ? '' : `, team of ${e.teamSize}`;
-  const figure = e.amount ? text(e.amount) : 'figure not stated on the page';
-  return `- ${text(e.who)}: ${figure} (${label}${team}) ${link('page', e.url)}`;
+  const notes = [e.kind === 'verified' ? text(e.verifier) : '', e.teamSize === undefined ? '' : `team of ${e.teamSize}`].filter(Boolean);
+  const figure = e.amount ? `revenue of ${text(e.amount)}` : 'revenue (figure not stated on the page)';
+  return `- ${text(e.who)}: ${e.kind} ${figure}${notes.length ? ` (${notes.join(', ')})` : ''} ${link('page', e.url)}`;
 }
 
-function flagNames(r: Report): string {
-  const names = [
+function flagList(r: Report): string[] {
+  return [
     r.flags.freeIncumbent && 'Free incumbent',
     r.flags.someoneSmallEarns && 'Someone small earns',
     r.flags.lowConfidence && 'Low confidence',
   ].filter((n): n is string => typeof n === 'string');
-  return names.length ? names.join(', ') : 'none';
 }
 
 export function renderMarkdown(r: Report): string {
   const u = r.understood;
   const t = r.thresholds;
+  const flags = flagList(r);
   const lines: string[] = [
     `# Has someone built it? ${text(r.idea)} (${r.country.toUpperCase()})`,
     '',
     `Verdict: ${r.verdict}`,
+    ...(flags.length ? [`Flags: ${flags.join(', ')}`] : []),
     `Checked ${text(longDate(r.checkedOn))} · ${r.pagesOpened} pages opened · ${r.sourcesUnavailable.length} sources unavailable`,
     `Understood as: ${text(u.job)} · for ${text(u.audience)} · ${text(u.where)} · ${text(u.platform)}`,
     '',
@@ -144,9 +145,10 @@ export function renderMarkdown(r: Report): string {
     '',
     '## How the verdict was reached',
     '',
-    oneLine(r.verdictReason),
+    // The reason can hold a rival's name (rule 2), which came from a page: escaped like every other page-derived text.
+    text(r.verdictReason),
     '',
-    `Flags: ${flagNames(r)}`,
+    `Flags: ${flags.length ? flags.join(', ') : 'none'}`,
     `Thresholds: CROWDED at ${t.crowdedDirectRivals} or more direct rivals with live product pages, or any free direct rival with ${t.crowdedFreeRatings.toLocaleString('en-GB')} or more ratings on a store page this run opened. Low confidence below ${t.lowConfidenceMinPages} pages opened. These are conventions, not findings.`,
     `Model: ${oneLine(r.model)} · Search: ${oneLine(r.searchProvider)}`,
   ];

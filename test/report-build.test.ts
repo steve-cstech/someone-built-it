@@ -38,6 +38,11 @@ function input(over: Partial<Parameters<typeof buildReport>[0]> = {}): Parameter
     thresholds: THRESHOLDS,
     model: 'test-model',
     searchProvider: 'test-search',
+    verdict: {
+      name: 'CONTESTED',
+      reason: '1 direct rival with live product pages, 0 with a free tier: CONTESTED (rule 3)',
+      flags: { freeIncumbent: false, someoneSmallEarns: false, lowConfidence: true },
+    },
     ...over,
   };
 }
@@ -125,22 +130,26 @@ describe('buildReport honesty rules', () => {
     expect(report.searchProvider).toBe('test-search');
   });
 
-  it('uses the placeholder verdict until verdict rules exist, and a supplied verdict when given', () => {
-    const placeholder = buildReport(input());
-    expect(placeholder.verdict).toBe('OPEN ON THESE SOURCES');
-    expect(placeholder.verdictReason).toBe('verdict rules arrive in milestone 4');
-    expect(placeholder.flags).toEqual({ freeIncumbent: false, someoneSmallEarns: false, lowConfidence: false });
+  it('carries the verdict it is given, its reason and its flags', () => {
     const given = buildReport(
       input({
         verdict: {
-          name: 'CONTESTED',
-          reason: '1 direct rival',
+          name: 'CROWDED',
+          reason: '5 direct rivals with live product pages, 0 with a free tier: CROWDED (rule 1)',
           flags: { freeIncumbent: true, someoneSmallEarns: false, lowConfidence: true },
         },
       }),
     );
-    expect(given.verdict).toBe('CONTESTED');
-    expect(given.flags.freeIncumbent).toBe(true);
+    expect(given.verdict).toBe('CROWDED');
+    expect(given.verdictReason).toContain('(rule 1)');
+    expect(given.flags).toEqual({ freeIncumbent: true, someoneSmallEarns: false, lowConfidence: true });
+  });
+
+  it('throws without a verdict: there is no placeholder any more', () => {
+    const { verdict: _dropped, ...rest } = input();
+    void _dropped;
+    expect(() => buildReport(rest as unknown as Parameters<typeof buildReport>[0])).toThrow(/verdict/i);
+    expect(() => buildReport(input({ verdict: undefined as never }))).toThrow(/verdict/i);
   });
 
   it('the result passes ReportSchema', () => {

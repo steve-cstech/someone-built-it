@@ -861,3 +861,88 @@ describe('runPipeline earnings step', () => {
     expect(report.unchecked).toContainEqual({ what: 'earnings search', reason: 'not run: no web search source is configured' });
   });
 });
+
+describe('runPipeline verdict and flags', () => {
+  it('decides the verdict with the rules: 2 direct rivals is CONTESTED, and the reason names the rule and counts the free tier', async () => {
+    const replay = loadReplay('mini');
+    const { report } = await runPipeline(options(replay));
+    expect(report.direct).toHaveLength(2);
+    expect(report.verdict).toBe('CONTESTED');
+    expect(report.verdictReason).toBe('2 direct rivals with live product pages, 1 with a free tier: CONTESTED (rule 3)');
+    expect(renderMarkdown(report)).toContain('Verdict: CONTESTED');
+  });
+
+  it('sets Free incumbent from a direct rival that costs nothing, and Low confidence when fewer pages than the threshold opened', async () => {
+    const replay = loadReplay('mini');
+    const { report } = await runPipeline(options(replay));
+    // SwapAShoot is free with no tier; the mini fixture opens fewer than 15 pages.
+    expect(report.flags).toEqual({ freeIncumbent: true, someoneSmallEarns: false, lowConfidence: true });
+    expect(renderMarkdown(report)).toContain('Flags: Free incumbent, Low confidence');
+  });
+
+  it('uses the thresholds it was given', async () => {
+    const replay = loadReplay('mini');
+    const { report } = await runPipeline(options(replay, { thresholds: { crowdedDirectRivals: 2, crowdedFreeRatings: 10000, lowConfidenceMinPages: 1 } }));
+    expect(report.verdict).toBe('CROWDED');
+    expect(report.verdictReason).toContain('CROWDED (rule 1)');
+    expect(report.flags.lowConfidence).toBe(false);
+  });
+
+  it('sets Low confidence when a main source was unavailable, and not for a source that is not main', async () => {
+    const lenient = { ...THRESHOLDS, lowConfidenceMinPages: 1 };
+    const broken = (main: boolean) => ({ id: 'appstore' as const, main, search: () => Promise.reject(new Error('boom 503')) });
+    const replay = loadReplay('mini');
+    const withMain = await runPipeline(options(replay, { thresholds: lenient, sources: [...replay.sources, broken(true)] }));
+    expect(withMain.report.sourcesUnavailable).toEqual(['appstore: boom 503']);
+    expect(withMain.report.flags.lowConfidence).toBe(true);
+    const replay2 = loadReplay('mini');
+    const notMain = await runPipeline(options(replay2, { thresholds: lenient, sources: [...replay2.sources, broken(false)] }));
+    expect(notMain.report.sourcesUnavailable).toEqual(['appstore: boom 503']);
+    expect(notMain.report.flags.lowConfidence).toBe(false);
+  });
+
+  it('is CROWDED by rule 2 for a free rival with 10,000 ratings on an App Store page the run opened', async () => {
+    const store = 'https://apps.apple.com/gb/app/bedswap/id555';
+    const text = 'BedSwap lets allotment holders swap spare seedlings with neighbours. Free. 12,000 Ratings.';
+    const { opts } = buildWorld({
+      hits: [worldHit(store, 'BedSwap')],
+      pages: { [store]: worldPage(store, store, text) },
+      classify: () => directReply(text),
+      extract: () => ({ ...NO_FACTS, price: 'Free', isFree: true, ratingsCount: 12000 }),
+    });
+    const { report } = await runPipeline(opts);
+    expect(report.direct).toHaveLength(1);
+    expect(report.verdict).toBe('CROWDED');
+    expect(report.verdictReason).toBe('BedSwap is free with 12,000 ratings on its store page: CROWDED (rule 2)');
+  });
+
+  it('is OPEN ON THESE SOURCES with no direct rival, and says the sources were checked and the retry ran', async () => {
+    const { opts } = buildWorld({
+      hits: [],
+      pages: {},
+      classify: () => directReply(BED_TEXT),
+      broaden: { queries: ['bed swap'], hits: [] },
+    });
+    const { report } = await runPipeline(opts);
+    expect(report.verdict).toBe('OPEN ON THESE SOURCES');
+    expect(report.verdictReason).toBe('no direct rival found in the sources checked, after the broadened retry: OPEN ON THESE SOURCES (rule 4)');
+  });
+
+  it('sets Someone small earns from a verified earning of a team of one that the run opened', async () => {
+    const BED = 'https://bedswap.example/';
+    const LISTING = 'https://trustmrr.com/startup/walkpay';
+    const listingText = 'WalkPay. Invoicing for dog walkers. Verified revenue $2,300 per month, connected through Stripe. Team: 1 founder.';
+    const { opts } = buildWorld({
+      hits: [worldHit(BED, 'BedSwap')],
+      pages: { [BED]: worldPage(BED, BED, BED_TEXT), [LISTING]: worldPage(LISTING, LISTING, listingText) },
+      classify: () => directReply(BED_TEXT),
+      earnings: {
+        hits: [worldHit(LISTING, 'WalkPay | TrustMRR')],
+        reply: () => ({ isListing: true, who: 'WalkPay', amount: '$2,300 per month', kind: 'verified', verifier: 'Stripe', teamSize: 1 }),
+      },
+    });
+    const { report } = await runPipeline(opts);
+    expect(report.earnings).toHaveLength(1);
+    expect(report.flags.someoneSmallEarns).toBe(true);
+  });
+});

@@ -101,8 +101,10 @@ export async function runBaseline(c: Case, model: ModelProvider, opts: BaselineO
       searchProvider: 'anthropic-web-search',
       verdict: {
         name: 'OPEN ON THESE SOURCES',
-        reason: 'the baseline gives no verdict: it only lists products',
-        flags: { freeIncumbent: false, someoneSmallEarns: false, lowConfidence: false },
+        // The report type has no "no verdict" value. The baseline applies no verdict rules (it opens no pages and extracts no
+        // facts), so this field is not a finding; the reason says so and Low confidence is set because 0 pages were opened.
+        reason: 'no verdict: the baseline only lists products and applies no verdict rules, so OPEN here is not a finding',
+        flags: { freeIncumbent: false, someoneSmallEarns: false, lowConfidence: true },
       },
       ...(opts.today ? { today: opts.today } : {}),
     }),

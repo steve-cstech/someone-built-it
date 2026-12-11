@@ -26,6 +26,7 @@ import type {
 import { classify, type ClassifyResult } from './classify.js';
 import { findEarnings } from './earnings.js';
 import { EXTRACT_FAILED, extractForRival } from './extract.js';
+import { decideVerdict } from './verdict.js';
 import { hostRefusal } from '../sources/netguard.js';
 import { addRefused, openCandidates, OPEN_CONCURRENCY, toCandidates } from './open.js';
 import { broadenQueries, earningsQueries, writeQueries } from './queries.js';
@@ -145,8 +146,8 @@ function failureReason(err: unknown, secrets: string[]): string {
 }
 
 /**
- * The pipeline: understand, queries, search, open, classify, page discovery, the broadened retry, extract, earnings, then the report.
- * (The verdict rules arrive in Task 24; until then the report carries the placeholder verdict.)
+ * The pipeline: understand, queries, search, open, classify, page discovery, the broadened retry, extract, earnings,
+ * the verdict rules, then the report.
  */
 export async function runPipeline(opts: RunOptions): Promise<RunResult> {
   const meter = metered(opts.model);
@@ -409,6 +410,20 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
     openedUrls.add(page.finalUrl);
   }
 
+  const pagesOpened = opened.length + earningsPages.length;
+  // A main source that could not be searched fully lowers confidence. Entries read '<id>: <reason>'.
+  const mainIds = new Set(opts.sources.filter((s) => s.main).map((s) => s.id as string));
+  const mainSourceUnavailable = sourcesUnavailable.some((u) => mainIds.has(u.split(':')[0] ?? ''));
+  const verdict = decideVerdict({
+    direct: rivals.filter((r) => r.label === 'direct'),
+    earnings,
+    pagesOpened,
+    mainSourceUnavailable,
+    broadenedRetryRan,
+    thresholds: opts.thresholds,
+  });
+  trail.decision('verdict', verdict.name, { reason: verdict.reason, flags: verdict.flags });
+
   // Secrets come out of the report's data before anything renders it: markdown escaping would change a key that
   // contains `_` or `*`, and the markdown the CLI prints is not passed through the trail's redaction.
   const report = redactDeep(buildReport({
@@ -421,7 +436,8 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
     sourcesUnavailable,
     broadenedRetry: broadenedRetryRan,
     openedUrls,
-    pagesOpened: opened.length + earningsPages.length,
+    pagesOpened,
+    verdict,
     ...(cappedAt !== undefined ? { cappedAt } : {}),
     thresholds: opts.thresholds,
     model: opts.model.model,

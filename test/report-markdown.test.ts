@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
+import { decideVerdict } from '../src/pipeline/verdict.js';
 import { buildReport } from '../src/report/build.js';
 import { renderJson } from '../src/report/json.js';
 import { renderMarkdown } from '../src/report/markdown.js';
@@ -26,20 +27,34 @@ function rival(over: Partial<Rival> = {}): Rival {
   };
 }
 
-function report(over: { rivals?: Rival[]; earnings?: Earning[]; cappedAt?: number; sourcesUnavailable?: string[] } = {}): Report {
+const THRESHOLDS = { crowdedDirectRivals: 5, crowdedFreeRatings: 10000, lowConfidenceMinPages: 15 };
+
+function report(
+  over: { rivals?: Rival[]; earnings?: Earning[]; cappedAt?: number; sourcesUnavailable?: string[]; pagesOpened?: number } = {},
+): Report {
   const rivals = over.rivals ?? [rival()];
+  const earnings = over.earnings ?? [];
+  const pagesOpened = over.pagesOpened ?? 41;
   return buildReport({
+    verdict: decideVerdict({
+      direct: rivals.filter((r) => r.label === 'direct'),
+      earnings,
+      pagesOpened,
+      mainSourceUnavailable: false,
+      broadenedRetryRan: false,
+      thresholds: THRESHOLDS,
+    }),
     idea: UNDERSTOOD.raw,
     understood: UNDERSTOOD,
     country: 'gb',
     rivals,
-    earnings: over.earnings ?? [],
+    earnings,
     unchecked: [{ what: 'ClayBook reviews', reason: 'page returned an error' }],
     sourcesUnavailable: over.sourcesUnavailable ?? ['appstore', 'github'],
     openedUrls: new Set(rivals.map((r) => r.url).concat(over.earnings?.map((e) => e.url) ?? [])),
-    pagesOpened: 41,
+    pagesOpened,
     cappedAt: over.cappedAt,
-    thresholds: { crowdedDirectRivals: 5, crowdedFreeRatings: 10000, lowConfidenceMinPages: 15 },
+    thresholds: THRESHOLDS,
     model: 'test-model',
     searchProvider: 'test-search',
     today: '2026-12-10',
@@ -51,7 +66,7 @@ describe('renderMarkdown', () => {
     const md = renderMarkdown(report());
     expect(md.startsWith('# Has someone built it? ')).toBe(true);
     expect(md.split('\n')[0]).toBe('# Has someone built it? Pottery studios want to sell class places online (GB)');
-    expect(md).toContain('Verdict: OPEN ON THESE SOURCES');
+    expect(md).toContain('Verdict: CONTESTED');
     expect(md).toContain('Checked 10 Dec 2026 · 41 pages opened · 2 sources unavailable');
     expect(md).toContain('Understood as: sell class places · for pottery studios · UK · web');
   });
@@ -116,7 +131,8 @@ describe('renderMarkdown', () => {
     const md = renderMarkdown(report({ earnings }));
     expect(md).toContain('Solo Maker');
     expect(md).toContain('$900 a month');
-    expect(md).toContain('verified by Stripe');
+    expect(md).toContain('- Solo Maker: verified revenue of $900 a month (Stripe, team of 1) [page](https://maker.example/open)');
+    expect(md).toContain('- Other Maker: self-reported revenue (figure not stated on the page) [page](https://other.example/story)');
     expect(md).toContain('self-reported');
     expect(md).toContain('(https://other.example/story)');
   });
@@ -137,7 +153,7 @@ describe('renderMarkdown', () => {
   it('shows the thresholds, the reason, the flags and the providers in how the verdict was reached', () => {
     const md = renderMarkdown(report());
     const section = md.slice(md.indexOf('## How the verdict was reached'));
-    expect(section).toContain('verdict rules arrive in milestone 4');
+    expect(section).toContain('CONTESTED (rule 3)');
     expect(section).toContain('5');
     expect(section).toContain('10,000');
     expect(section).toContain('15');
@@ -191,6 +207,49 @@ describe('renderMarkdown', () => {
   it('contains no sentence about whether the idea will succeed', () => {
     const md = renderMarkdown(report()).toLowerCase();
     for (const word of ['succeed', 'success', 'will work', 'worth building', 'opportunity']) expect(md).not.toContain(word);
+  });
+});
+
+describe('renderMarkdown: verdict and flags', () => {
+  const free = (n: number): Rival => rival({ name: `Free${n}`, url: `https://free${n}.example/`, facts: { isFree: true } });
+
+  it('puts a Flags line straight after the Verdict line when a flag is set', () => {
+    const md = renderMarkdown(report({ rivals: [free(1)], pagesOpened: 10 }));
+    const lines = md.split('\n');
+    const at = lines.findIndex((l) => l.startsWith('Verdict: '));
+    expect(lines[at + 1]).toBe('Flags: Free incumbent, Low confidence');
+  });
+
+  it('prints no Flags line near the top when no flag is set', () => {
+    const md = renderMarkdown(report());
+    const top = md.slice(0, md.indexOf('## Direct rivals'));
+    expect(top).not.toContain('Flags:');
+  });
+
+  it('names Someone small earns in the flags', () => {
+    const earnings: Earning[] = [{ who: 'Solo', amount: '$9', kind: 'verified', verifier: 'Stripe', teamSize: 2, url: 'https://maker.example/open' }];
+    expect(renderMarkdown(report({ earnings }))).toContain('Flags: Someone small earns');
+  });
+
+  it('shows the rule applied and the thresholds in how the verdict was reached', () => {
+    const rivals = [1, 2, 3, 4, 5].map((n) => rival({ name: `R${n}`, url: `https://r${n}.example/` }));
+    const md = renderMarkdown(report({ rivals }));
+    expect(md).toContain('Verdict: CROWDED');
+    const section = md.slice(md.indexOf('## How the verdict was reached'));
+    expect(section).toContain('CROWDED (rule 1)');
+    expect(section).toContain('Thresholds: CROWDED at 5 or more direct rivals');
+    expect(section).toContain('10,000');
+    expect(section).toContain('Low confidence below 15 pages opened');
+  });
+
+  it('shows a rival name in the verdict reason as literal text', () => {
+    const store = 'https://apps.apple.com/gb/app/x/id42';
+    const evil = rival({ name: '[click](https://evil.example) <b>x</b>', url: store, facts: { isFree: true, ratingsCount: 20000 } });
+    const md = renderMarkdown(report({ rivals: [evil] }));
+    const section = md.slice(md.indexOf('## How the verdict was reached'));
+    expect(section).toContain('(rule 2)');
+    expect(section).not.toContain('[click](https://evil.example)');
+    expect(section).not.toContain('<b>');
   });
 });
 
