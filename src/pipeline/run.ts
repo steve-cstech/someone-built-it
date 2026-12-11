@@ -14,6 +14,7 @@ import type {
   Classification,
   Country,
   Depth,
+  Earning,
   Facts,
   OpenedPage,
   RunResult,
@@ -23,10 +24,11 @@ import type {
   Unchecked,
 } from '../types.js';
 import { classify, type ClassifyResult } from './classify.js';
+import { findEarnings } from './earnings.js';
 import { EXTRACT_FAILED, extractForRival } from './extract.js';
 import { hostRefusal } from '../sources/netguard.js';
 import { addRefused, openCandidates, OPEN_CONCURRENCY, toCandidates } from './open.js';
-import { broadenQueries, writeQueries } from './queries.js';
+import { broadenQueries, earningsQueries, writeQueries } from './queries.js';
 import { searchAll } from './search.js';
 import { understand } from './understand.js';
 
@@ -128,6 +130,14 @@ function isFatalModelError(err: unknown): boolean {
   return status === 401 || status === 403;
 }
 
+/** One line per source: the same source failing again is not a second unavailable source. */
+function mergeUnavailable(into: string[], entries: string[]): void {
+  for (const entry of entries) {
+    const id = entry.split(':')[0];
+    if (!into.some((u) => u.split(':')[0] === id)) into.push(entry);
+  }
+}
+
 function failureReason(err: unknown, secrets: string[]): string {
   const message = err instanceof Error ? err.message : String(err);
   const clean = redactSecrets(message, secrets).replace(/\s+/g, ' ').trim().slice(0, 200);
@@ -135,8 +145,8 @@ function failureReason(err: unknown, secrets: string[]): string {
 }
 
 /**
- * The pipeline: understand, queries, search, open, classify, page discovery, the broadened retry, extract, then the report.
- * (Earnings and the verdict rules arrive in Milestone 4; the report carries the placeholder verdict.)
+ * The pipeline: understand, queries, search, open, classify, page discovery, the broadened retry, extract, earnings, then the report.
+ * (The verdict rules arrive in Task 24; until then the report carries the placeholder verdict.)
  */
 export async function runPipeline(opts: RunOptions): Promise<RunResult> {
   const meter = metered(opts.model);
@@ -305,11 +315,7 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
         const wide = await searchAll(broad, opts.country, opts.sources, trail);
         searchCalls += wide.searchCalls;
         searchSpend.usd = searchCalls * opts.searchProvider.usdPerCall;
-        for (const entry of wide.unavailable) {
-          // One line per source: the same source failing again is not a second unavailable source.
-          const id = entry.split(':')[0];
-          if (!sourcesUnavailable.some((u) => u.split(':')[0] === id)) sourcesUnavailable.push(entry);
-        }
+        mergeUnavailable(sourcesUnavailable, wide.unavailable);
         const fresh = toCandidates(wide.hits, trail, unchecked).filter((c) => !known.has(c.key));
         for (const c of fresh) known.add(c.key);
         trail.decision('broadened-retry', 'ran', {
@@ -321,6 +327,7 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
         const third = await openCandidates(fresh, { maxPages, fetchAttemptsSoFar: fetchAttempts, fetch: opts.fetch, trail });
         unchecked.push(...third.unchecked);
         opened.push(...third.opened);
+        fetchAttempts += third.fetchAttempts;
         cappedAt ??= third.cappedAt;
         await judge(third.opened);
       }
@@ -355,8 +362,45 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
     });
   }
 
+  // Earnings: the web is searched for revenue listings and founders' own figures, and the pages found are read. These
+  // pages share the run's cap and count as opened, so honesty rule 1 accepts the links on the earnings lines.
+  let earnings: Earning[] = [];
+  let earningsPages: OpenedPage[] = [];
+  const webSources = opts.sources.filter((s) => s.id === 'web');
+  if (webSources.length === 0) {
+    unchecked.push({ what: 'earnings search', reason: 'not run: no web search source is configured' });
+  } else {
+    say('Looking for what small makers earn');
+    const found = await searchAll(earningsQueries(idea), opts.country, webSources, trail);
+    searchCalls += found.searchCalls;
+    searchSpend.usd = searchCalls * opts.searchProvider.usdPerCall;
+    mergeUnavailable(sourcesUnavailable, found.unavailable);
+    const result = await findEarnings(idea, found.hits, {
+      fetch: opts.fetch,
+      model,
+      trail,
+      maxPages,
+      fetchAttemptsSoFar: fetchAttempts,
+      reuse: opened.map((o) => o.page),
+      concurrency,
+      onModelError: (err) => {
+        // As in classify: one failed call does not throw away the rest, but a rejected key would fail them all.
+        if (isFatalModelError(err)) throw err;
+        return failureReason(err, opts.secrets);
+      },
+    });
+    earnings = result.earnings;
+    earningsPages = result.opened;
+    unchecked.push(...result.unchecked);
+    cappedAt ??= result.cappedAt;
+  }
+
   const openedUrls = new Set<string>();
   for (const { page } of opened) {
+    openedUrls.add(page.url);
+    openedUrls.add(page.finalUrl);
+  }
+  for (const page of earningsPages) {
     openedUrls.add(page.url);
     openedUrls.add(page.finalUrl);
   }
@@ -368,12 +412,12 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
     understood: idea,
     country: opts.country,
     rivals,
-    earnings: [],
+    earnings,
     unchecked,
     sourcesUnavailable,
     broadenedRetry: broadenedRetryRan,
     openedUrls,
-    pagesOpened: opened.length,
+    pagesOpened: opened.length + earningsPages.length,
     ...(cappedAt !== undefined ? { cappedAt } : {}),
     thresholds: opts.thresholds,
     model: opts.model.model,

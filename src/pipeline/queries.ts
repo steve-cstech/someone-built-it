@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { ModelProvider } from '../providers/model.js';
 import type { Country, Idea, Query } from '../types.js';
+import { EARNINGS_LISTING_SITES } from './earnings.js';
 
 export const MIN_QUERIES = 6;
 export const MAX_QUERIES = 12;
@@ -108,4 +109,22 @@ export async function broadenQueries(idea: Idea, model: ModelProvider): Promise<
   return fromModel(value)
     .slice(0, MAX_BROADENED)
     .map((q): Query => ({ text: q.text, angle: 'broadened' }));
+}
+
+/** A phrase for a search query: no quote marks inside it, whitespace collapsed. */
+function phrase(text: string): string {
+  return text.replace(/["\u201c\u201d]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * The two earnings searches (fixed templates, no model call): one aimed at the revenue-listing sites that were read
+ * and allow automated fetching (`EARNINGS_LISTING_SITES`), one at founders writing about their own revenue.
+ */
+export function earningsQueries(idea: Idea): Query[] {
+  const job = phrase(idea.job) || phrase(idea.raw);
+  const sites = EARNINGS_LISTING_SITES.map((site) => `site:${site}`).join(' OR ');
+  return [
+    { text: `"${job}" ${sites}`, angle: 'job' },
+    { text: `"${job}" revenue indie founder`, angle: 'job' },
+  ];
 }

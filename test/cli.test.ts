@@ -165,7 +165,8 @@ describe('a run with the network stubbed', () => {
     // understand, queries, one classify and one extract, each saved under label#hash.
     expect(Object.keys(model).map((k) => k.split('#')[0]).sort()).toEqual(['classify', 'extract', 'queries', 'understand']);
     const hits = JSON.parse(readFileSync(join(rec, 'hits.json'), 'utf8')) as { web: Record<string, unknown[]> };
-    expect(Object.keys(hits.web)).toHaveLength(7);
+    // 7 searches for the idea plus the 2 earnings searches.
+    expect(Object.keys(hits.web)).toHaveLength(9);
     expect(readdirSync(join(rec, 'pages')).length).toBeGreaterThanOrEqual(1);
     // The recording never holds a key.
     for (const f of [join(rec, 'model.json'), join(rec, 'hits.json')]) {

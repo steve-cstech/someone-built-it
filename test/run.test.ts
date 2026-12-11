@@ -6,6 +6,7 @@ import { normaliseUrl } from '../src/match.js';
 import { attachUsage, SchemaError, type CompleteRequest, type ModelProvider, type ModelUsage } from '../src/providers/model.js';
 import { FakeSearchProvider } from '../src/providers/search.js';
 import { createWebSource } from '../src/sources/web.js';
+import { earningsQueries } from '../src/pipeline/queries.js';
 import { defaultMaxPages, runPipeline, spentOf, toRival, type RunOptions } from '../src/pipeline/run.js';
 import { renderJson } from '../src/report/json.js';
 import { renderMarkdown } from '../src/report/markdown.js';
@@ -14,6 +15,8 @@ import type { Candidate, Classification, OpenedPage, SearchHit } from '../src/ty
 import { loadReplay } from './helpers/replay.js';
 
 const IDEA = 'A web app where allotment holders swap spare seedlings with neighbours';
+/** What the mini fixture's understand reply says, so the world can know the earnings queries the run will send. */
+const MINI_IDEA = { raw: IDEA, job: 'swap spare seedlings', audience: 'allotment holders', where: 'unspecified', platform: 'web app' };
 const THRESHOLDS = { crowdedDirectRivals: 5, crowdedFreeRatings: 10000, lowConfidenceMinPages: 15 };
 
 let runsDir: string;
@@ -103,9 +106,9 @@ describe('runPipeline on the mini fixture', () => {
   it('prices search as calls times the provider rate, and model usage as the sum of replies', async () => {
     const replay = loadReplay('mini', { usdPerCall: 0.005, usdPerModelCall: 0.01 });
     const { cost, report } = await runPipeline(options(replay));
-    // 6 model queries + the user's own wording, one billed web call each.
-    expect(cost.searchCalls).toBe(7);
-    expect(cost.searchUsd).toBeCloseTo(7 * 0.005, 10);
+    // 6 model queries + the user's own wording + the 2 earnings searches, one billed web call each.
+    expect(cost.searchCalls).toBe(9);
+    expect(cost.searchUsd).toBeCloseTo(9 * 0.005, 10);
     // understand + queries + 4 classify calls + 3 extract calls (one per direct or partial rival).
     expect(cost.modelUsd).toBeCloseTo(9 * 0.01, 10);
     expect(cost.usd).toBeCloseTo(cost.modelUsd + cost.searchUsd, 10);
@@ -198,6 +201,8 @@ interface World {
   usdPerModelCall?: number;
   /** The broadened retry: the queries the model proposes, and what the web search finds for them. */
   broaden?: { queries: string[]; hits: SearchHit[]; fail?: Error };
+  /** The earnings step: what the two earnings searches find (both return the same hits), and the model's reply per address opened. */
+  earnings?: { hits: SearchHit[]; reply: (finalUrl: string) => unknown };
 }
 
 const NO_FACTS = { price: null, isFree: null, freeTier: null, based: null, platform: null, lastUpdate: null, ratingsCount: null };
@@ -211,6 +216,7 @@ function buildWorld(world: World): { opts: RunOptions; fetched: string[]; labels
     ...(() => {
       const replies = new Map<string, SearchHit[]>([[WORLD_QUERY, world.hits]]);
       for (const text of world.broaden?.queries ?? []) replies.set(text, world.broaden?.hits.map((h) => ({ ...h, query: text })) ?? []);
+      for (const q of earningsQueries(MINI_IDEA)) replies.set(q.text, world.earnings?.hits.map((h) => ({ ...h, query: q.text })) ?? []);
       const fake = new FakeSearchProvider(replies);
       return {
         search: (q: string, o: Parameters<typeof fake.search>[1]) => {
@@ -231,6 +237,10 @@ function buildWorld(world: World): { opts: RunOptions; fetched: string[]; labels
       if (req.label === 'broaden-queries' && world.broaden) {
         if (world.broaden.fail) throw world.broaden.fail;
         return { value: req.schema.parse({ queries: world.broaden.queries }), usage: { inputTokens: 1, outputTokens: 1, usd } };
+      }
+      if (req.label === 'earnings') {
+        const finalUrl = /^Address opened: (.+)$/m.exec(req.user)?.[1] ?? '';
+        return { value: req.schema.parse(world.earnings?.reply(finalUrl)), usage: { inputTokens: 1, outputTokens: 1, usd } };
       }
       if (req.label === 'extract') {
         const finalUrl = /^Address opened: (.+)$/m.exec(req.user)?.[1] ?? '';
@@ -654,9 +664,9 @@ describe('runPipeline broadened retry', () => {
     const retry = readDecisions(runDir).find((d) => d.step === 'broadened-retry');
     expect(retry?.data).toMatchObject({ queries: BROAD, newCandidates: 1 });
     expect(readFileSync(join(runDir, 'queries.jsonl'), 'utf8')).toContain('bike repair booking');
-    // 7 queries first (6 from the model and the user's own wording), 2 broadened; the extra source is not billed.
-    expect(cost.searchCalls).toBe(9);
-    expect(cost.searchUsd).toBeCloseTo(9 * 0.005, 10);
+    // 7 queries first (6 from the model and the user's own wording), 2 broadened, 2 earnings; the extra source is not billed.
+    expect(cost.searchCalls).toBe(11);
+    expect(cost.searchUsd).toBeCloseTo(11 * 0.005, 10);
   });
 
   it('still says "after the broadened retry" when the retry found nothing either', async () => {
@@ -739,5 +749,104 @@ describe('runPipeline broadened retry', () => {
     expect(fetched).toEqual([OLD, NEW]);
     expect(report.cappedAt).toBe(2);
     expect(report.unchecked.some((u) => u.what.includes('Other') && u.reason.includes('cap reached'))).toBe(true);
+  });
+});
+
+describe('runPipeline earnings step', () => {
+  const BED = 'https://bedswap.example/';
+  const LISTING = 'https://trustmrr.com/startup/walkpay';
+  const BLOG = 'https://founderblog.example/how-i-reached-1k';
+  const BARRED = 'https://acquire.com/startups/walkpay';
+  const listingText = 'WalkPay. Invoicing for dog walkers. Verified revenue $2,300 per month, connected through Stripe. Team: 1 founder.';
+  const blogText = 'How I built WalkPay. Last month WalkPay made $1,000 in sales and I am the only person working on it.';
+  const earningsReply = (over: Record<string, unknown> = {}) => ({ isListing: true, who: 'WalkPay', amount: null, kind: 'self-reported', verifier: null, teamSize: null, ...over });
+  const replies: Record<string, unknown> = {
+    [LISTING]: earningsReply({ amount: '$2,300 per month', kind: 'verified', verifier: 'Stripe', teamSize: 1 }),
+    [BLOG]: earningsReply({ amount: '$1,000 in sales' }),
+  };
+  const world = (over: Partial<World> = {}): World => ({
+    hits: [worldHit(BED, 'BedSwap')],
+    pages: {
+      [BED]: worldPage(BED, BED, BED_TEXT),
+      [LISTING]: worldPage(LISTING, LISTING, listingText),
+      [BLOG]: worldPage(BLOG, BLOG, blogText),
+      [BARRED]: worldPage(BARRED, BARRED, 'WalkPay is for sale. Revenue $5,000 per month.'),
+    },
+    classify: () => directReply(BED_TEXT),
+    earnings: { hits: [worldHit(LISTING, 'WalkPay | TrustMRR'), worldHit(BLOG, 'How I built WalkPay'), worldHit(BARRED, 'WalkPay for sale')], reply: (u) => replies[u] },
+    ...over,
+  });
+  const decisionsOf = (runDir: string) =>
+    readFileSync(join(runDir, 'decisions.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { step: string; subject?: string });
+
+  it('puts earnings found on opened pages in the report, counts those pages, and never opens a listing site that was left out', async () => {
+    const { opts, fetched } = buildWorld(world());
+    const { report, runDir } = await runPipeline(opts);
+    expect([...report.earnings].sort((a, b) => a.url.localeCompare(b.url))).toEqual([
+      { who: 'WalkPay', amount: '$1,000 in sales', kind: 'self-reported', url: BLOG },
+      { who: 'WalkPay', amount: '$2,300 per month', kind: 'verified', verifier: 'Stripe', teamSize: 1, url: LISTING },
+    ]);
+    expect(fetched.sort()).toEqual([BED, BLOG, LISTING].sort());
+    expect(report.pagesOpened).toBe(3);
+    expect(report.unchecked.map((u) => u.what)).toEqual(expect.arrayContaining(['acquire.com listings', 'microns.io listings', 'tinyacquisitions.com listings']));
+    // The trail records the page left out as dropped, as well as the two read.
+    expect(decisionsOf(runDir).filter((d) => d.step === 'earnings').map((d) => d.subject).sort()).toEqual([BARRED, BLOG, LISTING].sort());
+    expect(() => ReportSchema.parse(report)).not.toThrow();
+  });
+
+  it('shares the page cap with the earlier steps', async () => {
+    const { opts, fetched } = buildWorld(world());
+    const { report } = await runPipeline({ ...opts, maxPages: 2 });
+    expect(fetched).toHaveLength(2);
+    expect(report.cappedAt).toBe(2);
+    expect(report.pagesOpened).toBe(2);
+  });
+
+  it('bills the two earnings searches as search calls', async () => {
+    const { opts, searched } = buildWorld(world());
+    const { cost } = await runPipeline(opts);
+    expect(searched.filter((q) => q.includes('site:trustmrr.com') || q.includes('revenue indie founder'))).toHaveLength(2);
+    expect(cost.searchCalls).toBe(9);
+  });
+
+  it('reads a page the run already opened without opening it twice', async () => {
+    const { opts, fetched } = buildWorld(world({ hits: [worldHit(BED, 'BedSwap'), worldHit(BLOG, 'How I built WalkPay')], classify: (u) => (u === BED ? directReply(BED_TEXT) : { ...directReply(blogText), sameJob: false }) }));
+    const { report } = await runPipeline(opts);
+    expect(fetched.filter((u) => u === BLOG)).toHaveLength(1);
+    expect(report.pagesOpened).toBe(3);
+    expect(report.earnings.map((e) => e.url).sort()).toEqual([BLOG, LISTING].sort());
+  });
+
+  it('renders earning text from a page safely: a link or markup in a name or figure stays literal', async () => {
+    const evil: Record<string, unknown> = { ...replies, [BLOG]: earningsReply({ who: '[free money](https://evil.example/x) <b>', amount: '$1,000 in sales' }) };
+    const { opts } = buildWorld(world({ earnings: { hits: world().earnings?.hits ?? [], reply: (u) => evil[u] } }));
+    const { report } = await runPipeline(opts);
+    const md = renderMarkdown(report);
+    expect(md).not.toContain('](https://evil.example');
+    expect(md).not.toContain('<b>');
+    expect(md).toContain('\\[free money\\]');
+  });
+
+  it('keeps the report and lists the page when the earnings call fails for a passing reason, with any key redacted', async () => {
+    const { opts } = buildWorld(world({ earnings: { hits: world().earnings?.hits ?? [], reply: () => { throw Object.assign(new Error('overloaded sk-secret-key-1'), { status: 529 }); } } }));
+    const { report } = await runPipeline({ ...opts, secrets: ['sk-secret-key-1'] });
+    expect(report.direct).toHaveLength(1);
+    expect(report.earnings).toEqual([]);
+    const note = report.unchecked.find((u) => u.what === LISTING);
+    expect(note?.reason).toMatch(/^model call failed: overloaded/);
+    expect(JSON.stringify(report)).not.toContain('sk-secret-key-1');
+  });
+
+  it('stops the run when the earnings call is refused for a bad key', async () => {
+    const { opts } = buildWorld(world({ earnings: { hits: world().earnings?.hits ?? [], reply: () => { throw Object.assign(new Error('bad key'), { status: 401 }); } } }));
+    await expect(runPipeline(opts)).rejects.toThrow('bad key');
+  });
+
+  it('lists the earnings search as not run when there is no web source', async () => {
+    const { opts } = buildWorld(world({ broaden: { queries: ['bed swap'], hits: [] } }));
+    const github = { id: 'github' as const, main: false, search: () => Promise.resolve({ hits: [], calls: 0, perQuery: [] }) };
+    const { report } = await runPipeline({ ...opts, sources: [github] });
+    expect(report.earnings).toEqual([]);
+    expect(report.unchecked).toContainEqual({ what: 'earnings search', reason: 'not run: no web search source is configured' });
   });
 });

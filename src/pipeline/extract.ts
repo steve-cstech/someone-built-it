@@ -72,7 +72,7 @@ function userMessage(page: OpenedPage, text: string): string {
 }
 
 /** Lower case with every run of whitespace collapsed to one space (the same normalisation classify uses). */
-function squash(text: string): string {
+export function squash(text: string): string {
   return text.replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
@@ -118,7 +118,7 @@ const WORD_CHAR = /[\p{L}\p{N}]/u;
  * True when the page text holds this text answer as whole words, not inside a longer word ("iOS" in "kiosk").
  * Only an edge that is itself a letter or digit is checked, so "$4.99" and "£29.99 one-off" still match as written.
  */
-function textOnPage(clean: string, haystack: string): boolean {
+export function textOnPage(clean: string, haystack: string): boolean {
   const needle = squash(clean);
   if (needle === '') return false;
   const chars = [...needle];
