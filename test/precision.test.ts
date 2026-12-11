@@ -234,6 +234,37 @@ describe('scorePrecision', () => {
     expect(out.agreement).toEqual({ overlap: 2, same: 1 });
   });
 
+  it('treats reviewer names that differ only by case or spacing as one person, and warns', () => {
+    const rows = [
+      ...Array.from({ length: 25 }, (_, i) => row({ rival: `R${i}`, url: `https://r${i}.example.com/`, reviewerLabel: 'direct', reviewer: 'Steve', line: i + 2 })),
+      ...Array.from({ length: 15 }, (_, i) => row({ rival: `S${i}`, url: `https://s${i}.example.com/`, reviewerLabel: 'not-relevant', reviewer: ' steve  ', line: i + 30 })),
+    ];
+    const out = scorePrecision(rows);
+    expect(out.secondReviewers).toEqual([]);
+    expect(out.marked).toBe(40);
+    expect(out.agreed).toBe(25);
+    expect(out.primaryReviewer).toBe('Steve');
+    expect(out.warnings.join(' ')).toMatch(/differ only by case or spacing/i);
+  });
+
+  it('warns when a second reviewer shares no rival with the primary, so their rows are not in the figure', () => {
+    const rows = [
+      row({ rival: 'A', url: 'https://a.example.com/', reviewerLabel: 'direct', reviewer: 'Steve' }),
+      row({ rival: 'B', url: 'https://b.example.com/', reviewerLabel: 'not-relevant', reviewer: 'Pat', line: 3 }),
+    ];
+    const out = scorePrecision(rows);
+    expect(out.secondReviewers).toHaveLength(1);
+    expect(out.warnings.join(' ')).toMatch(/Pat.*no rival in common/i);
+  });
+
+  it('does not warn about overlap when the second reviewer shares a rival', () => {
+    const rows = [
+      row({ rival: 'A', url: 'https://a.example.com/', reviewerLabel: 'direct', reviewer: 'Steve' }),
+      row({ rival: 'A', url: 'https://a.example.com/', reviewerLabel: 'direct', reviewer: 'Pat', line: 3 }),
+    ];
+    expect(scorePrecision(rows).warnings.join(' ')).not.toMatch(/in common/i);
+  });
+
   it('has no second-reviewer section when only one reviewer marked', () => {
     const out = scorePrecision([row({ reviewerLabel: 'direct', reviewer: 'S' })]);
     expect(out.secondReviewers).toEqual([]);
@@ -361,5 +392,34 @@ describe('the commands', () => {
     runScore([csv], e.io, { developmentIds: () => devIds });
     // eslint-disable-next-line no-control-regex
     expect(e.out.join('')).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f]/);
+  });
+
+  it('strips bidi controls from text it prints', () => {
+    const csv = join(dir, 'bidi.csv');
+    writeFileSync(csv, `${SHEET_COLUMNS.join(',')}\nD1,i,"\u202eevil",direct,e,u,correct-not-in-set,S,"n\u2066ote"\n`);
+    const e = io();
+    runScore([csv], e.io, { developmentIds: () => devIds });
+    expect(e.out.join('')).not.toMatch(/[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]/);
+  });
+
+  it('strips control and bidi characters from the sheet it writes and prints', () => {
+    const dirty = results();
+    const first = dirty.get('D1')?.[0];
+    if (!first) throw new Error('no run');
+    const r = first.report.direct[0];
+    r.name = 'Evil\u001b]0;pwn\u0007Name';
+    r.evidence = 'quote \u001b[2J\u202etext';
+    r.url = 'http://x.example.com/\u001b[8m';
+    first.report.idea = 'idea \u009b31m';
+    const withDirty = { ...deps, loadRuns: () => dirty };
+    const e = io();
+    expect(runSheet(['/ignored', '--count', '30'], e.io, withDirty)).toBe(0);
+    // eslint-disable-next-line no-control-regex
+    expect(e.out.join('')).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/);
+    const file = join(dir, 'sheet.csv');
+    const e2 = io();
+    runSheet(['/ignored', '--count', '30', '--out', file], e2.io, withDirty);
+    // eslint-disable-next-line no-control-regex
+    expect(readFileSync(file, 'utf8')).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/);
   });
 });

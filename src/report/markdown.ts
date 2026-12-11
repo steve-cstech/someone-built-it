@@ -20,6 +20,11 @@ function longDate(iso: string): string {
 // eslint-disable-next-line no-control-regex
 const DISPLAY_CONTROLS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
+/** Text with the terminal and display controls above removed (not replaced), for output that is not markdown. */
+export function stripDisplayControls(text: string): string {
+  return text.replace(DISPLAY_CONTROLS, '');
+}
+
 function oneLine(text: string): string {
   return text.replace(/\s+/g, ' ').replace(DISPLAY_CONTROLS, '').trim();
 }

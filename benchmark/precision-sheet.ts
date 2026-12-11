@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { packagePath } from '../src/paths.js';
+import { stripDisplayControls } from '../src/report/markdown.js';
 import type { Rival, RunResult } from '../src/types.js';
 import { loadSplit } from './cases.js';
 import { loadRuns } from './score.js';
@@ -105,7 +106,8 @@ export function checklistFrom(ruleText: string): string {
   return (ruleText.slice(section.index + section[0].length).split(/^## /m)[0] ?? '').trim();
 }
 
-const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
+/** Page or model text for a cell: one line, with terminal and bidi control characters removed. */
+const oneLine = (s: string): string => stripDisplayControls(s.replace(/\s+/g, ' ')).trim();
 
 function listed(run: RunResult | undefined): Rival[] {
   return run ? [...run.report.direct, ...run.report.partial] : [];
@@ -143,7 +145,7 @@ export function buildSheet(runs: Map<string, RunResult[]>, opts: SheetOptions): 
   const rows: string[][] = [];
   for (const id of chosen) {
     const run = runs.get(id)?.[0];
-    for (const r of listed(run)) rows.push([id, oneLine(run?.report.idea ?? ''), oneLine(r.name), r.label, oneLine(r.evidence), r.url, '', '', '']);
+    for (const r of listed(run)) rows.push([id, oneLine(run?.report.idea ?? ''), oneLine(r.name), r.label, oneLine(r.evidence), oneLine(r.url), '', '', '']);
   }
   const comment = [
     'Precision sheet. For each row, follow the steps below and write your own label in reviewer_label:',

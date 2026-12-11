@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { sameRival } from '../src/match.js';
+import { stripDisplayControls } from '../src/report/markdown.js';
 import { loadSplit } from './cases.js';
 import { SHEET_COLUMNS, parseCsv, type SheetIo } from './precision-sheet.js';
 
@@ -97,6 +98,9 @@ export interface PrecisionResult extends Tally {
 
 const UNNAMED = '(not named)';
 
+/** A reviewer name as a key: trimmed, spaces collapsed, lower-cased, so "Steve" and " steve " are one person. */
+const reviewerKey = (name: string): string => name.trim().replace(/\s+/g, ' ').toLowerCase();
+
 /** The label the reviewer settled on: `correct-not-in-set` means the tool's own label was right. */
 const effective = (r: SheetRow): string => (r.reviewerLabel === 'correct-not-in-set' ? r.label : r.reviewerLabel);
 const agrees = (r: SheetRow): boolean => r.reviewerLabel === r.label || r.reviewerLabel === 'correct-not-in-set';
@@ -122,8 +126,22 @@ export function scorePrecision(input: SheetRow[], opts: { developmentIds?: strin
   }
   const marked = rows.filter((r) => r.reviewerLabel !== '');
   const warnings: string[] = [];
-  const named = marked.map((r) => ({ ...r, reviewer: r.reviewer === '' ? UNNAMED : r.reviewer }));
+  // One person is one key, whatever their case or spacing; the spelling shown is the first one in the sheet.
+  const spellings = new Map<string, Set<string>>();
+  const named = marked.map((r) => {
+    const shown = r.reviewer.replace(/\s+/g, ' ');
+    if (shown === '') return { ...r, reviewer: UNNAMED };
+    const key = reviewerKey(shown);
+    const seen = spellings.get(key) ?? new Set<string>();
+    seen.add(shown);
+    spellings.set(key, seen);
+    return { ...r, reviewer: key };
+  });
+  const display = (key: string): string => (key === UNNAMED ? UNNAMED : [...(spellings.get(key) ?? [key])][0] ?? key);
   if (named.some((r) => r.reviewer === UNNAMED)) warnings.push(`some marked rows have no reviewer name; they are grouped as "${UNNAMED}"`);
+  for (const seen of spellings.values()) {
+    if (seen.size > 1) warnings.push(`reviewer names that differ only by case or spacing are counted as one person: ${[...seen].map((n) => `"${n}"`).join(', ')}`);
+  }
 
   const counts = new Map<string, number>();
   for (const r of named) counts.set(r.reviewer, (counts.get(r.reviewer) ?? 0) + 1);
@@ -136,17 +154,24 @@ export function scorePrecision(input: SheetRow[], opts: { developmentIds?: strin
 
   let overlap = 0;
   let same = 0;
-  for (const o of named.filter((r) => r.reviewer !== primary)) {
-    const mine = primaryRows.find((p) => p.caseId === o.caseId && sameRival({ name: p.rival, url: p.url }, { name: o.rival, url: o.url }));
-    if (!mine) continue;
-    overlap += 1;
-    if (effective(mine) === effective(o)) same += 1;
+  for (const name of others) {
+    let shared = 0;
+    for (const o of named.filter((r) => r.reviewer === name)) {
+      const mine = primaryRows.find((p) => p.caseId === o.caseId && sameRival({ name: p.rival, url: p.url }, { name: o.rival, url: o.url }));
+      if (!mine) continue;
+      shared += 1;
+      overlap += 1;
+      if (effective(mine) === effective(o)) same += 1;
+    }
+    if (shared === 0) {
+      warnings.push(`reviewer "${display(name)}" marked no rival in common with "${display(primary ?? '')}", so their rows are not in the headline figure; check they are not the same person under another name`);
+    }
   }
 
   const addToSet: AddToSet[] = [];
   for (const r of named.filter((x) => x.reviewerLabel === 'correct-not-in-set')) {
     if (addToSet.some((a) => a.caseId === r.caseId && sameRival({ name: a.rival, url: a.url }, { name: r.rival, url: r.url }))) continue;
-    addToSet.push({ caseId: r.caseId, rival: r.rival, url: r.url, reviewer: r.reviewer, note: r.note });
+    addToSet.push({ caseId: r.caseId, rival: r.rival, url: r.url, reviewer: display(r.reviewer), note: r.note });
   }
 
   return {
@@ -154,11 +179,11 @@ export function scorePrecision(input: SheetRow[], opts: { developmentIds?: strin
     unmarked: rows.length - marked.length,
     ...tally(primaryRows),
     ideasMarked: new Set(primaryRows.map((r) => r.caseId)).size,
-    primaryReviewer: primary,
+    primaryReviewer: primary === null ? null : display(primary),
     byLabel: { direct: tally(primaryRows.filter((r) => r.label === 'direct')), partial: tally(primaryRows.filter((r) => r.label === 'partial')) },
     secondReviewers: others.map((name) => {
       const mine = named.filter((r) => r.reviewer === name);
-      return { reviewer: name, ...tally(mine), rows: mine.map(markedRow) };
+      return { reviewer: display(name), ...tally(mine), rows: mine.map(markedRow) };
     }),
     agreement: others.length > 0 ? { overlap, same } : null,
     addToSet,
@@ -166,9 +191,8 @@ export function scorePrecision(input: SheetRow[], opts: { developmentIds?: strin
   };
 }
 
-/** Text from a page or a model, made safe to print: control characters (including escape sequences) become spaces. */
-// eslint-disable-next-line no-control-regex
-const plain = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim();
+/** Text from a page or a model, made safe to print: whitespace is collapsed, then control and bidi characters (the set src/report/markdown.ts strips) are removed. */
+const plain = (s: string): string => stripDisplayControls(s.replace(/\s+/g, ' ')).trim();
 
 const pct = (x: number | null): string => (x === null ? 'n/a' : `${(x * 100).toFixed(0)}%`);
 const frac = (t: Tally): string => `${t.agreed} of ${t.marked} (${pct(t.precision)})`;
