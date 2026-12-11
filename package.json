@@ -11,6 +11,7 @@
   "files": [
     "dist",
     "docs/rival-rule.md",
+    "skill",
     "verdict.config.json",
     "README.md",
     "LICENSE"
