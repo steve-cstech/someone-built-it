@@ -162,8 +162,8 @@ describe('a run with the network stubbed', () => {
     const r = await cli([IDEA, '--json', '--record', rec], KEYS, { stubNetwork: true });
     expect(r.code, r.stderr).toBe(0);
     const model = JSON.parse(readFileSync(join(rec, 'model.json'), 'utf8')) as Record<string, unknown[]>;
-    // understand, queries and one classify, each saved under label#hash.
-    expect(Object.keys(model).map((k) => k.split('#')[0]).sort()).toEqual(['classify', 'queries', 'understand']);
+    // understand, queries, one classify and one extract, each saved under label#hash.
+    expect(Object.keys(model).map((k) => k.split('#')[0]).sort()).toEqual(['classify', 'extract', 'queries', 'understand']);
     const hits = JSON.parse(readFileSync(join(rec, 'hits.json'), 'utf8')) as { web: Record<string, unknown[]> };
     expect(Object.keys(hits.web)).toHaveLength(7);
     expect(readdirSync(join(rec, 'pages')).length).toBeGreaterThanOrEqual(1);

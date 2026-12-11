@@ -23,6 +23,7 @@ import type {
   Unchecked,
 } from '../types.js';
 import { classify, type ClassifyResult } from './classify.js';
+import { EXTRACT_FAILED, extractForRival } from './extract.js';
 import { hostRefusal } from '../sources/netguard.js';
 import { addRefused, openCandidates, OPEN_CONCURRENCY, toCandidates } from './open.js';
 import { broadenQueries, writeQueries } from './queries.js';
@@ -134,8 +135,8 @@ function failureReason(err: unknown, secrets: string[]): string {
 }
 
 /**
- * The pipeline: understand, queries, search, open, classify, page discovery, then the report.
- * (Extract, earnings and the verdict rules arrive in Milestone 4; the report carries the placeholder verdict.)
+ * The pipeline: understand, queries, search, open, classify, page discovery, the broadened retry, extract, then the report.
+ * (Earnings and the verdict rules arrive in Milestone 4; the report carries the placeholder verdict.)
  */
 export async function runPipeline(opts: RunOptions): Promise<RunResult> {
   const meter = metered(opts.model);
@@ -174,6 +175,8 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
 
   const opened: { candidate: Candidate; page: OpenedPage }[] = [];
   const rivals: Rival[] = [];
+  // The page each rival was judged on, for the extract step.
+  const rivalPages = new Map<Rival, OpenedPage>();
 
   // The same product can be reached by two addresses (a redirect, an alias). One row per product: the first wins.
   const rivalKeys = new Set<string>();
@@ -213,7 +216,9 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
         continue;
       }
       rivalKeys.add(key);
-      rivals.push(toRival(r.candidate, r.page, r.classification));
+      const rival = toRival(r.candidate, r.page, r.classification);
+      rivals.push(rival);
+      rivalPages.set(rival, r.page);
     }
     // Every classify call so far failed: the provider is down, and an empty report would read as "no rivals".
     if (failed > 0 && failed === judged) throw firstModelFailure;
@@ -320,6 +325,34 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
         await judge(third.opened);
       }
     }
+  }
+
+  // Extract: facts for each direct or partial rival, read from the page it was judged on. A rival whose facts
+  // cannot be read stays in the report with none, and the report says so.
+  if (rivals.length > 0) {
+    say(`Reading facts for ${rivals.length} rivals`);
+    const outcomes = await mapLimit(
+      rivals,
+      async (rival): Promise<{ facts: Facts; unchecked?: Unchecked }> => {
+        const page = rivalPages.get(rival);
+        if (!page) return { facts: {} };
+        try {
+          return await extractForRival(rival.name, page, model, trail);
+        } catch (err) {
+          // As in classify: one failed call does not throw away the rest, but a rejected key would fail them all.
+          if (isFatalModelError(err)) throw err;
+          const reason = `${EXTRACT_FAILED}: ${failureReason(err, opts.secrets)}`;
+          trail.decision('extract', page.finalUrl, { outcome: 'unchecked', reason });
+          return { facts: {}, unchecked: { what: rival.name, reason } };
+        }
+      },
+      { concurrency },
+    );
+    outcomes.forEach((out, i) => {
+      const rival = rivals[i];
+      if (rival) rival.facts = out.facts;
+      if (out.unchecked) unchecked.push(out.unchecked);
+    });
   }
 
   const openedUrls = new Set<string>();

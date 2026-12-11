@@ -32,7 +32,7 @@ export interface Replay {
  * Wires a fixture folder (hits.json, pages/*.json, model.json) into fakes. Nothing here touches the network.
  * - hits.json: { web: { "<query text>": SearchHit[] } }
  * - pages/*.json: one OpenedPage each; fetch finds them by normalised address and answers 404 for any other
- * - model.json: replies by label; classify replies are keyed `classify:<address opened>` so the order the
+ * - model.json: replies by label; classify and extract replies are keyed `classify:<address opened>` and `extract:<address opened>` so the order the
  *   concurrent calls arrive in does not matter.
  */
 export function loadReplay(name: string, opts: { usdPerCall?: number; usdPerModelCall?: number } = {}): Replay {
@@ -64,8 +64,9 @@ export function loadReplay(name: string, opts: { usdPerCall?: number; usdPerMode
     name: 'fake',
     model: 'fake-model',
     async complete<T>(req: CompleteRequest<T>): Promise<{ value: T; usage: ModelUsage }> {
-      const opened = req.label === 'classify' ? /^Address opened: (.+)$/m.exec(req.user)?.[1] : undefined;
-      const out = await fake.complete(opened ? { ...req, label: `classify:${opened}` } : req);
+      const keyed = req.label === 'classify' || req.label === 'extract';
+      const opened = keyed ? /^Address opened: (.+)$/m.exec(req.user)?.[1] : undefined;
+      const out = await fake.complete(opened ? { ...req, label: `${req.label}:${opened}` } : req);
       return { value: out.value, usage: { inputTokens: 10, outputTokens: 5, usd } };
     },
   };

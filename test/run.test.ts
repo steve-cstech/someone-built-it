@@ -106,8 +106,8 @@ describe('runPipeline on the mini fixture', () => {
     // 6 model queries + the user's own wording, one billed web call each.
     expect(cost.searchCalls).toBe(7);
     expect(cost.searchUsd).toBeCloseTo(7 * 0.005, 10);
-    // understand + queries + 4 classify calls.
-    expect(cost.modelUsd).toBeCloseTo(6 * 0.01, 10);
+    // understand + queries + 4 classify calls + 3 extract calls (one per direct or partial rival).
+    expect(cost.modelUsd).toBeCloseTo(9 * 0.01, 10);
     expect(cost.usd).toBeCloseTo(cost.modelUsd + cost.searchUsd, 10);
     expect(cost.seconds).toBeGreaterThanOrEqual(0);
     expect(report.pagesOpened).toBe(4);
@@ -191,10 +191,16 @@ interface World {
   classify: (finalUrl: string) => unknown;
   /** Called for each classify request before it is answered; may throw. */
   onClassify?: (finalUrl: string) => ModelUsage | undefined;
+  /** Extract reply per address opened; every field null when not given. */
+  extract?: (finalUrl: string) => unknown;
+  /** Called for each extract request before it is answered; may throw. */
+  onExtract?: (finalUrl: string) => void;
   usdPerModelCall?: number;
   /** The broadened retry: the queries the model proposes, and what the web search finds for them. */
   broaden?: { queries: string[]; hits: SearchHit[]; fail?: Error };
 }
+
+const NO_FACTS = { price: null, isFree: null, freeTier: null, based: null, platform: null, lastUpdate: null, ratingsCount: null };
 
 function buildWorld(world: World): { opts: RunOptions; fetched: string[]; labels: string[]; searched: string[] } {
   const mini = loadReplay('mini');
@@ -225,6 +231,11 @@ function buildWorld(world: World): { opts: RunOptions; fetched: string[]; labels
       if (req.label === 'broaden-queries' && world.broaden) {
         if (world.broaden.fail) throw world.broaden.fail;
         return { value: req.schema.parse({ queries: world.broaden.queries }), usage: { inputTokens: 1, outputTokens: 1, usd } };
+      }
+      if (req.label === 'extract') {
+        const finalUrl = /^Address opened: (.+)$/m.exec(req.user)?.[1] ?? '';
+        world.onExtract?.(finalUrl);
+        return { value: req.schema.parse(world.extract?.(finalUrl) ?? NO_FACTS), usage: { inputTokens: 1, outputTokens: 1, usd } };
       }
       if (req.label !== 'classify') {
         const out = await mini.model.complete(req);
@@ -378,8 +389,8 @@ describe('runPipeline when a model call fails', () => {
     });
     const { cost, report } = await runPipeline(opts);
     expect(report.unchecked.some((u) => u.what.includes('Two'))).toBe(true);
-    // understand + queries + 2 good classify calls at 0.01, plus the 0.04 the failed call cost.
-    expect(cost.modelUsd).toBeCloseTo(4 * 0.01 + 0.04, 10);
+    // understand + queries + 2 good classify calls + 2 extract calls at 0.01, plus the 0.04 the failed call cost.
+    expect(cost.modelUsd).toBeCloseTo(6 * 0.01 + 0.04, 10);
   });
 
   it('stops the run on a rejected key instead of listing every product as not checked', async () => {
@@ -447,6 +458,107 @@ describe('runPipeline when a model call fails', () => {
   it('says nothing of spend for an error that did not come through a run', () => {
     expect(spentOf(new Error('x'))).toBeUndefined();
     expect(spentOf('x')).toBeUndefined();
+  });
+});
+
+describe('runPipeline extract step', () => {
+  it('reads facts for each direct and partial rival from its own page, and for nothing else', async () => {
+    const replay = loadReplay('mini');
+    const { report, runDir } = await runPipeline(options(replay));
+    const byName = Object.fromEntries([...report.direct, ...report.partial].map((r) => [r.name, r.facts]));
+    expect(byName['SeedSwap']).toEqual({ price: 'Free for up to ten listings, then 2 pounds a month', isFree: false, freeTier: true, based: 'Available across the UK' });
+    expect(byName['SwapAShoot']).toEqual({ price: 'Free to join', isFree: true, freeTier: false });
+    expect(byName['ClubGrow']).toEqual({ price: 'Classroom plan 5 pounds a month', isFree: false, freeTier: false });
+    const extracted = readFileSync(join(runDir, 'decisions.jsonl'), 'utf8').trim().split('\n')
+      .map((l) => JSON.parse(l) as { step: string; subject: string })
+      .filter((d) => d.step === 'extract')
+      .map((d) => d.subject)
+      .sort();
+    // Not the comparison page (not-relevant), and one call per rival.
+    expect(extracted).toEqual(['https://clubgrow.example/pricing', 'https://seedswap.example/', 'https://swapashoot.example/']);
+    expect(() => ReportSchema.parse(report)).not.toThrow();
+    expect(renderMarkdown(report)).toContain('| SwapAShoot |  | Free to join | No |');
+  });
+
+  const url = 'https://bedswap.example/';
+  const bed = (over: Partial<World> = {}): World => ({
+    hits: [worldHit(url, 'BedSwap')],
+    pages: { [url]: worldPage(url, url, BED_TEXT) },
+    classify: () => directReply(BED_TEXT),
+    ...over,
+  });
+
+  it('drops a fact the page does not show and keeps the rest', async () => {
+    const { opts } = buildWorld(bed({ extract: () => ({ ...NO_FACTS, price: '£99 a month', isFree: false, based: 'Sign up free' }) }));
+    const { report } = await runPipeline(opts);
+    expect(report.direct[0]?.facts).toEqual({ isFree: false, based: 'Sign up free' });
+  });
+
+  it('does not extract for a candidate whose evidence failed or that was not relevant', async () => {
+    const { opts, labels } = buildWorld(bed({ classify: () => ({ ...directReply(BED_TEXT), sameJob: false }) }));
+    const { report } = await runPipeline(opts);
+    expect(report.direct).toHaveLength(0);
+    expect(labels).not.toContain('extract');
+  });
+
+  it('extracts once for a product reached by two addresses', async () => {
+    const other = 'https://getbedswap.example/';
+    const { opts, labels } = buildWorld(bed({
+      hits: [worldHit(other, 'BedSwap'), worldHit(url, 'BedSwap app')],
+      pages: { [other]: worldPage(other, url, BED_TEXT), [url]: worldPage(url, url, BED_TEXT) },
+    }));
+    const { report } = await runPipeline(opts);
+    expect(report.direct).toHaveLength(1);
+    expect(labels.filter((l) => l === 'extract')).toHaveLength(1);
+  });
+
+  it('keeps the rival with empty facts and lists "<name>: facts could not be extracted" when the reply fails the schema twice', async () => {
+    const { opts } = buildWorld(bed({
+      usdPerModelCall: 0.01,
+      onExtract: () => {
+        throw attachUsage(new SchemaError('extract', 2, 'ratingsCount: expected number'), { inputTokens: 9, outputTokens: 9, usd: 0.04 });
+      },
+    }));
+    const { report, cost, runDir } = await runPipeline(opts);
+    expect(report.direct.map((r) => r.name)).toEqual(['BedSwap']);
+    expect(report.direct[0]?.facts).toEqual({});
+    expect(report.unchecked).toContainEqual({ what: 'BedSwap', reason: 'facts could not be extracted' });
+    expect(renderMarkdown(report)).toContain('- BedSwap: facts could not be extracted');
+    // understand + queries + classify at 0.01, plus the failed extract's 0.04.
+    expect(cost.modelUsd).toBeCloseTo(3 * 0.01 + 0.04, 10);
+    expect(readFileSync(join(runDir, 'decisions.jsonl'), 'utf8')).toContain('"outcome":"unchecked"');
+  });
+
+  it('keeps the rival and says why when the extract call fails for a passing reason, with any key redacted', async () => {
+    const key = 'sk-canary-key-24680';
+    const { opts } = buildWorld(bed({ onExtract: () => { throw Object.assign(new Error(`503 overloaded for ${key}`), { status: 503 }); } }));
+    const { report, runDir } = await runPipeline({ ...opts, secrets: [key] });
+    expect(report.direct).toHaveLength(1);
+    expect(report.unchecked).toContainEqual({ what: 'BedSwap', reason: 'facts could not be extracted: model call failed: 503 overloaded for [REDACTED]' });
+    for (const f of ['decisions.jsonl', 'report.md', 'report.json']) expect(readFileSync(join(runDir, f), 'utf8'), f).not.toContain(key);
+  });
+
+  it('stops the run when the extract call is refused for a bad key', async () => {
+    const { opts } = buildWorld(bed({ onExtract: () => { throw Object.assign(new Error('401 invalid x-api-key'), { status: 401 }); } }));
+    await expect(runPipeline(opts)).rejects.toThrow('401 invalid x-api-key');
+  });
+
+  it('renders page-derived facts safely: markup and table breaks in a price cannot escape its cell', async () => {
+    const text = `${BED_TEXT} Price: <script>alert(1)</script> | [x](javascript:alert(1)) a month.`;
+    const price = '<script>alert(1)</script> | [x](javascript:alert(1)) a month';
+    const { opts } = buildWorld(bed({
+      pages: { [url]: worldPage(url, url, text) },
+      extract: () => ({ ...NO_FACTS, price }),
+    }));
+    const { report } = await runPipeline(opts);
+    expect(report.direct[0]?.facts.price).toBe(price);
+    const md = renderMarkdown(report);
+    expect(md).not.toContain('<script>');
+    // The brackets are escaped, so the text cannot become a link.
+    expect(md).toContain('\\[x\\]');
+    const row = md.split('\n').find((l) => l.startsWith('| BedSwap |')) ?? '';
+    // Name, Based, Price, Free tier, Evidence: the pipe in the price is escaped, so the row keeps five cells.
+    expect(row.replace(/\\\|/g, '').split('|').length).toBe(7);
   });
 });
 

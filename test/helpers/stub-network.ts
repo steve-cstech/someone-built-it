@@ -10,6 +10,9 @@ const PAGE_HTML = `<html><head><title>BedSwap</title></head><body><main><h1>BedS
 <a href="/pricing">Pricing</a></main></body></html>`;
 
 function replyFor(system: string, user: string): unknown {
+  if (system.includes('# Extract facts')) {
+    return { price: 'Free for up to ten listings', isFree: null, freeTier: true, based: null, platform: null, lastUpdate: null, ratingsCount: null };
+  }
   if (system.includes('# The rival rule')) {
     void user;
     return { sameJob: true, sameAudience: true, liveInCountry: true, evidence: PAGE_SENTENCE, namedProducts: [] };

@@ -52,5 +52,14 @@
       "evidence": "SwapAShoot connects allotment gardeners who want to trade spare shoots and seedlings.",
       "namedProducts": []
     }
+  ],
+  "extract:https://seedswap.example/": [
+    { "price": "Free for up to ten listings, then 2 pounds a month", "isFree": false, "freeTier": true, "based": "Available across the UK", "platform": null, "lastUpdate": null, "ratingsCount": null }
+  ],
+  "extract:https://clubgrow.example/pricing": [
+    { "price": "Classroom plan 5 pounds a month", "isFree": false, "freeTier": false, "based": null, "platform": null, "lastUpdate": null, "ratingsCount": null }
+  ],
+  "extract:https://swapashoot.example/": [
+    { "price": "Free to join", "isFree": true, "freeTier": false, "based": null, "platform": null, "lastUpdate": null, "ratingsCount": null }
   ]
 }
