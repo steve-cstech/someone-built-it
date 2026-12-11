@@ -5,6 +5,11 @@ import { z } from 'zod';
 import { packagePath } from './paths.js';
 import type { Thresholds } from './types.js';
 
+const pkg = JSON.parse(readFileSync(packagePath('package.json'), 'utf8')) as { version: string; homepage: string };
+
+/** Sent with every page and robots.txt request, so site owners can see who is asking and where to read about it. */
+export const USER_AGENT = `someone-built-it/${pkg.version} (+${pkg.homepage})`;
+
 export interface Config {
   anthropicKey: string;
   braveKey: string;

@@ -1,0 +1,191 @@
+import { load } from 'cheerio';
+import type { OpenedPage } from '../types.js';
+import type { PageCache } from './cache.js';
+import { createRobotsCache, isAllowed, ROBOTS_TIMEOUT_MS, type RobotsCache } from './robots.js';
+
+export interface FetchOptions {
+  cache: PageCache;
+  userAgent: string;
+  /** One budget for the whole fetch: every redirect hop and the body. */
+  timeoutMs: number;
+  maxBytes: number;
+  fetchImpl?: typeof fetch;
+  /** One per run, so each host's robots.txt is read once. Defaults to one per PageCache. */
+  robotsCache?: RobotsCache;
+}
+
+const MAX_REDIRECTS = 5;
+const MIN_TEXT_CHARS = 200;
+const HTML_TYPES = /^(text\/html|application\/xhtml\+xml)\b/i;
+const BLOCK_TAGS =
+  'address,article,aside,blockquote,br,dd,details,div,dl,dt,fieldset,figcaption,figure,footer,form,h1,h2,h3,h4,h5,h6,header,hr,li,main,nav,ol,p,pre,section,summary,table,td,th,tr,ul';
+
+const defaultRobotsCaches = new WeakMap<PageCache, RobotsCache>();
+
+function failedPage(url: string, finalUrl: string, status: number): OpenedPage {
+  return { url, finalUrl, status, title: '', text: '', links: [], fetchedAt: new Date().toISOString(), fromCache: false, empty: true };
+}
+
+function isWebUrl(url: string): boolean {
+  try {
+    const { protocol } = new URL(url);
+    return protocol === 'http:' || protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function discard(response: Response): void {
+  response.body?.cancel().catch(() => undefined);
+}
+
+/** Reads the body as text, giving up (undefined) once it is over `maxBytes`. */
+async function readBody(response: Response, maxBytes: number): Promise<string | undefined> {
+  const declared = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    discard(response);
+    return undefined;
+  }
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      // Not awaited: some streams only settle a cancel once their other readers are done.
+      reader.cancel().catch(() => undefined);
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  const bytes = Buffer.concat(chunks);
+  const charset = /charset\s*=\s*["']?([\w.:-]+)/i.exec(response.headers.get('content-type') ?? '')?.[1];
+  try {
+    return new TextDecoder(charset ?? 'utf-8').decode(bytes);
+  } catch {
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+}
+
+function collapse(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+function parseHtml(html: string, finalUrl: string): { title: string; text: string; links: string[] } {
+  const $ = load(html);
+  const title = collapse($('title').first().text());
+
+  let base = finalUrl;
+  const baseHref = $('base[href]').first().attr('href');
+  if (baseHref) {
+    try {
+      base = new URL(baseHref, finalUrl).href;
+    } catch {
+      // A bad <base> is ignored, as browsers do.
+    }
+  }
+  const links = new Set<string>();
+  $('a[href]').each((_, el) => {
+    const href = ($(el).attr('href') ?? '').trim();
+    if (!href) return;
+    try {
+      const resolved = new URL(href, base);
+      // mailto:, tel: and javascript: are not pages.
+      if (resolved.protocol === 'http:' || resolved.protocol === 'https:') links.add(resolved.href);
+    } catch {
+      // An unparseable href is skipped.
+    }
+  });
+
+  $('script, style, noscript, template, head').remove();
+  // text() joins neighbouring blocks with nothing, which would glue "a</p><p>b" into "ab".
+  $(BLOCK_TAGS).each((_, el) => {
+    $(el).before(' ').after(' ');
+  });
+  const text = collapse($('body').length ? $('body').text() : $.root().text());
+  return { title, text, links: [...links] };
+}
+
+async function loadPage(url: string, opts: FetchOptions, fetchImpl: typeof fetch, robotsCache: RobotsCache): Promise<OpenedPage> {
+  const signal = AbortSignal.timeout(opts.timeoutMs);
+  let current = url;
+  let response: Response | undefined;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+    if (!isWebUrl(current)) return failedPage(url, current, 0);
+    if (!(await isAllowed(current, opts.userAgent, fetchImpl, robotsCache, Math.min(opts.timeoutMs, ROBOTS_TIMEOUT_MS)))) return failedPage(url, current, -1);
+    const res = await fetchImpl(current, {
+      headers: { 'User-Agent': opts.userAgent, Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1' },
+      redirect: 'manual',
+      signal,
+    });
+    const location = res.headers.get('location');
+    if (res.status >= 300 && res.status < 400 && location) {
+      discard(res);
+      current = new URL(location, current).href;
+      continue;
+    }
+    response = res;
+    break;
+  }
+  // Too many redirects, a loop: treated like a network failure.
+  if (!response) return failedPage(url, current, 0);
+
+  if (response.status < 200 || response.status >= 300) {
+    discard(response);
+    return failedPage(url, current, response.status);
+  }
+  if (!HTML_TYPES.test(response.headers.get('content-type') ?? '')) {
+    discard(response);
+    return failedPage(url, current, response.status);
+  }
+  const body = await readBody(response, opts.maxBytes);
+  if (body === undefined) return failedPage(url, current, response.status);
+
+  const { title, text, links } = parseHtml(body, current);
+  return {
+    url,
+    finalUrl: current,
+    status: response.status,
+    title,
+    text,
+    links,
+    fetchedAt: new Date().toISOString(),
+    fromCache: false,
+    empty: text.length < MIN_TEXT_CHARS,
+  };
+}
+
+/**
+ * Opens one page. Never throws: every failure comes back as an OpenedPage with `empty: true` and a status
+ * (HTTP status, 0 for a network error, timeout, redirect loop or bad address, -1 for a robots.txt disallow).
+ * Only 2xx answers are cached, so a transient failure or a robots block is tried again next time.
+ */
+export async function fetchPage(url: string, opts: FetchOptions): Promise<OpenedPage> {
+  const cached = opts.cache.get(url);
+  if (cached) return cached;
+
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  let robotsCache = opts.robotsCache ?? defaultRobotsCaches.get(opts.cache);
+  if (!robotsCache) {
+    robotsCache = createRobotsCache();
+    defaultRobotsCaches.set(opts.cache, robotsCache);
+  }
+
+  let page: OpenedPage;
+  try {
+    page = await loadPage(url, opts, fetchImpl, robotsCache);
+  } catch {
+    return failedPage(url, url, 0);
+  }
+  if (page.status >= 200 && page.status < 300) {
+    try {
+      opts.cache.put(page);
+    } catch {
+      // The cache is an optimisation; a full disk must not lose a page that loaded.
+    }
+  }
+  return page;
+}
