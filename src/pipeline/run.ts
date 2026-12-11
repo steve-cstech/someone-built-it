@@ -62,7 +62,7 @@ export interface RunOptions {
   maxPages?: number;
   model: ModelProvider;
   /**
-   * The search provider behind the web source. Added to the plan's option list: the report names it and
+   * The search provider behind the web source. Passed separately because the report names it and
    * the search cost is calls x its `usdPerCall`, and neither can be read from a Source.
    */
   searchProvider: SearchProvider;

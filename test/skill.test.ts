@@ -158,9 +158,9 @@ describe('skill/SKILL.md body', () => {
 });
 
 describe('docs/providers.md', () => {
-  it('marks the npm install sentence as applying once the package is published (Task 31)', () => {
+  it('marks the npm install sentence as applying once the package is published', () => {
     const providers = readFileSync(packagePath('docs/providers.md'), 'utf8');
-    expect(providers).toMatch(/once the package is published \(Task 31\)/);
+    expect(providers).toMatch(/once the package is published/);
     expect(providers).toMatch(/first run on the machine \(and again when a run adds a recipient\)|first run on a machine \(and again when a run adds a recipient\)/);
   });
 });

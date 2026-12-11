@@ -266,7 +266,7 @@ export async function runBenchmark(opts: BenchOptions, io: BenchIo, deps: BenchD
     return EXIT.badArguments;
   }
   if (heldBack) {
-    io.stderr('WARNING: running the held-back cases. They are scored once, at the release milestone (Milestone 6, Task 28). Never tune a prompt or rule against them.\n');
+    io.stderr('WARNING: running the held-back cases. They are scored once, at the release milestone. Never tune a prompt or rule against them.\n');
   }
 
   let cases: Case[];

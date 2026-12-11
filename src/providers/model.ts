@@ -30,7 +30,7 @@ export interface ModelProvider {
   complete<T>(req: CompleteRequest<T>): Promise<{ value: T; usage: ModelUsage }>;
   /**
    * Like `complete`, but the model may search the web first with the provider's own server-side search tool.
-   * Optional: only the benchmark's plain-search baseline needs it (Task 19).
+   * Optional: only the benchmark's plain-search baseline needs it.
    */
   completeWithWebSearch?<T>(req: CompleteRequest<T>): Promise<{ value: T; usage: WebSearchUsage }>;
 }

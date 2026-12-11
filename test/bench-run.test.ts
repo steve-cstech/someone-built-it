@@ -319,7 +319,7 @@ describe('runBenchmark: held-back split', () => {
     const d = heldDeps();
     const code = await runBenchmark(parseBenchArgs(['--split', 'held-back', '--repeats', '1', '--yes', '--label', 'release']), io, d);
     expect(code).toBe(0);
-    expect(text(err)).toMatch(/Milestone 6/);
+    expect(text(err)).toMatch(/scored once, at the release milestone/);
     expect(d.calls.ids).toEqual(['H1', 'H2']);
   });
 

@@ -105,9 +105,9 @@ The score table will go here, dated, with failures included.
 - **SSRF protection.** The tool fetches addresses it didn't choose: search results, links and redirects. A guarded undici `Agent` checks every resolved IP at connection time, which also defeats DNS rebinding. It refuses private, loopback, link-local and metadata ranges, including IPv6 and IPv4-mapped forms, and checks every redirect hop ([`src/sources/netguard.ts`](src/sources/netguard.ts)).
 - **Hostile page text.** Text taken from pages is escaped before it reaches the report: markdown, HTML, auto-link triggers, terminal escape sequences and bidi overrides. A page can't plant a link, a script or a terminal command in the report. Pandoc tests confirm the report contains no link other than the pages the run opened.
 - **Optional headless browser** for pages that load empty. Chromium runs behind a proxy that can't resolve and a host-resolver rule that blocks everything, so every request goes through the same guard.
-- **A polite crawler.** It respects robots.txt, names itself in its User-Agent, caches pages for 24 hours, keeps at most 6 requests in flight, and waits at least 1 second between requests to the same host.
+- **A polite crawler.** It follows robots.txt as RFC 9309 sets out (a site whose robots.txt errors or can't be reached is skipped), names itself in its User-Agent, caches pages for 24 hours, keeps at most 6 requests in flight, and waits at least 1 second between requests to the same host.
 - **No secrets in the trail.** Key values are redacted from everything the trail writes.
-- **Provider facts are looked up, not assumed.** Prices, rate limits and terms of use are recorded with their dates in [`docs/providers.md`](docs/providers.md), with what is still unverified marked as such.
+- **Provider facts are looked up, not assumed.** Prices, rate limits and API behaviour are recorded with their dates in [`docs/providers.md`](docs/providers.md), with what is still unverified marked as such.
 
 ## Run it from source
 

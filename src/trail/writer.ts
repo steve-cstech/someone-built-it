@@ -29,7 +29,7 @@ function plain(value: unknown, seen = new WeakSet<object>()): unknown {
 
 /**
  * Writes a run's trail folder: every query, every page opened, every decision.
- * Everything passes through secret redaction first (Review Focus 4): a key can reach the trail inside an SDK
+ * Everything passes through secret redaction first: a key can reach the trail inside an SDK
  * error message or a page that reflects query parameters.
  */
 export class TrailWriter {

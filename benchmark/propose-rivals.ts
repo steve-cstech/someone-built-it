@@ -27,7 +27,7 @@ const Proposal = z.object({
   why: z.string(),
 });
 
-// Structured output wants an object at the root, so the plan's array is wrapped in one.
+// Structured output wants an object at the root, so the array is wrapped in one.
 const Reply = z.object({ rivals: z.array(Proposal) });
 
 const SYSTEM = `You help build a test set for a tool that checks whether an app idea already exists.

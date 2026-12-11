@@ -21,7 +21,7 @@ import {
   type BenchOptions,
 } from './run.js';
 
-/** Spec (Task 19): the system instruction, word for word. The idea is the user message. */
+/** The spec's system instruction, word for word. The idea is the user message. */
 export const BASELINE_SYSTEM = 'list existing products that do this, with links';
 
 const BaselineAnswer = z.array(z.object({ name: z.string(), url: z.string().url() }));

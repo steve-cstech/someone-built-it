@@ -11,7 +11,7 @@ How to read the numbers:
 - A folder that already holds runs is never overwritten; choose a new `--label`.
 - Held-back results are produced once, at the release milestone, and never used to tune anything.
 
-## Precision check (Task 26)
+## Precision check
 
 Precision is checked by hand on 20 development ideas, after the improvement rounds.
 

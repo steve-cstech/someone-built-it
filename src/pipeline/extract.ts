@@ -223,7 +223,7 @@ export async function extractFacts(page: OpenedPage, model: ModelProvider, trail
 }
 
 /**
- * `extractFacts` for one rival, with the plan's failure rule: a reply that fails the schema twice leaves the
+ * `extractFacts` for one rival, with the failure rule: a reply that fails the schema twice leaves the
  * rival with empty facts and a note for "What I could not check". Any other error (a network failure, a rejected
  * key) is not a bad reply and is thrown for the caller to judge.
  */

@@ -63,7 +63,7 @@ describe('normaliseDomain', () => {
 
 describe('normaliseName', () => {
   it('lowercases and strips everything but a-z0-9', () => {
-    expect(normaliseName('Gather & Group')).toBe('gathergroup');
+    expect(normaliseName('Pots & Pans')).toBe('potspans');
   });
 });
 
@@ -117,7 +117,7 @@ describe('rivalKey', () => {
   });
   it('uses the domain for an ordinary address and the name when there is no address', () => {
     expect(rivalKey({ url: 'http://www.wealthr.co.uk/pricing', name: 'WealthR' })).toBe('domain:wealthr.co.uk');
-    expect(rivalKey({ name: 'Gather & Group' })).toBe('name:gathergroup');
+    expect(rivalKey({ name: 'Pots & Pans' })).toBe('name:potspans');
   });
   it('gives two TrustMRR listings two different url keys, so they never merge', () => {
     const a = { url: 'https://trustmrr.com/startup/alpha', name: 'Alpha' };

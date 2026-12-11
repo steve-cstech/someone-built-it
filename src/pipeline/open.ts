@@ -80,7 +80,7 @@ export function addRefused(unchecked: Unchecked[], name: string, url: string, re
 
 /**
  * One candidate per product. Hits are keyed with `rivalKey`, so `www.`, a trailing slash, `utm_*` and
- * http against https collapse (Review Focus 2) while a shared host (Reddit, YouTube, news) never merges
+ * http against https collapse while a shared host (Reddit, YouTube, news) never merges
  * different pages. Hits that are not public http(s) hosts (localhost, *.local, *.internal, IP literals, other
  * schemes) are dropped, trailed and, when `unchecked` is given, added to it with the reason (the report lists them
  * under "What I could not check"). With `options.perPage` every distinct page (by `normaliseUrl`) is its own candidate
