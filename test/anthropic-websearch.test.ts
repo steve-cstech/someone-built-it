@@ -97,14 +97,14 @@ describe('completeWithWebSearch (Anthropic adapter)', () => {
 
   it('prices the call from both requests plus the per-search fee, and reports the searches', async () => {
     const { provider } = setup([
-      reply([answer], { input: 2_000_000, output: 100_000, searches: 3 }),
-      reply([converted()], { input: 1_000_000, output: 50_000 }),
+      reply([answer], { input: 20_000, output: 1_000, searches: 3 }),
+      reply([converted()], { input: 10_000, output: 500 }),
     ]);
     const out = await provider.completeWithWebSearch!({ system: 's', user: 'u', schema, label: 'baseline' });
     expect(out.usage.searches).toBe(3);
-    expect(out.usage.inputTokens).toBe(3_000_000);
-    expect(out.usage.outputTokens).toBe(150_000);
-    const tokens = (3_000_000 * PRICES.inputPerMTok + 150_000 * PRICES.outputPerMTok) / 1_000_000;
+    expect(out.usage.inputTokens).toBe(30_000);
+    expect(out.usage.outputTokens).toBe(1_500);
+    const tokens = (30_000 * PRICES.inputPerMTok + 1_500 * PRICES.outputPerMTok) / 1_000_000;
     expect(out.usage.usd).toBeCloseTo(tokens + 3 * WEB_SEARCH_USD_PER_SEARCH, 10);
     expect(WEB_SEARCH_USD_PER_SEARCH).toBe(0.01);
   });

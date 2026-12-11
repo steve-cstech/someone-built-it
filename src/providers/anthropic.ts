@@ -4,8 +4,8 @@ import { z } from 'zod';
 import type { Config } from '../config.js';
 import { attachUsage, withSchemaRetry, type CompleteRequest, type ModelProvider, type ModelUsage, type WebSearchUsage } from './model.js';
 
-/** Looked up 2026-12-10, see docs/providers.md. */
-export const DEFAULT_MODEL = 'claude-opus-5-5';
+/** Haiku 5.5 since 11 Dec 2026: about 12p a quick run against an estimated $3.80 on Opus. See docs/providers.md, "Choosing the model". */
+export const DEFAULT_MODEL = 'claude-haiku-5-5';
 
 export interface ModelPrice {
   inputPerMTok: number;

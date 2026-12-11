@@ -33,8 +33,8 @@ const reply = (inputTokens: number, outputTokens: number) => ({
 });
 
 describe('model prices', () => {
-  it('lists Opus 5.5 (the default), Sonnet 5.5 and Haiku 5.5 with the dated prices in docs/providers.md', () => {
-    expect(DEFAULT_MODEL).toBe('claude-opus-5-5');
+  it('lists Haiku 5.5 (the default), Opus 5.5 and Sonnet 5.5 with the dated prices in docs/providers.md', () => {
+    expect(DEFAULT_MODEL).toBe('claude-haiku-5-5');
     expect(KNOWN_MODELS).toEqual(expect.arrayContaining(['claude-opus-5-5', 'claude-sonnet-5-5', HAIKU]));
     expect(MODEL_PRICES['claude-opus-5-5']).toMatchObject({ inputPerMTok: 4, outputPerMTok: 20 });
     expect(MODEL_PRICES['claude-sonnet-5-5']).toMatchObject({ inputPerMTok: 2, outputPerMTok: 10 });
@@ -49,9 +49,10 @@ describe('model prices', () => {
     expect(usdFor(200_000, 1_000_000, HAIKU)).toBeCloseTo(0.1 + 2.5, 10);
   });
 
-  it('prices Opus with no prompt-length tier, and defaults to Opus', () => {
+  it('prices Opus with no prompt-length tier, and defaults to Haiku', () => {
     expect(usdFor(2_000_000, 1_000_000, 'claude-opus-5-5')).toBeCloseTo(8 + 20, 10);
-    expect(usdFor(2_000_000, 1_000_000)).toBeCloseTo(8 + 20, 10);
+    // The default is Haiku, so a 2M-token prompt is billed at its over-100K rates: 2 x 0.50 + 1 x 2.50.
+    expect(usdFor(2_000_000, 1_000_000)).toBeCloseTo(1 + 2.5, 10);
   });
 
   it('checkModel accepts a known id and rejects any other, naming the known ones', () => {
@@ -124,8 +125,8 @@ describe('CLI --model', () => {
     return { code, out: out.join(''), call: vi.mocked(runPipeline).mock.calls[0]?.[0] };
   }
 
-  it('uses Opus 5.5 by default', async () => {
-    expect((await run([])).call?.model.model).toBe('claude-opus-5-5');
+  it('uses Haiku 5.5 by default', async () => {
+    expect((await run([])).call?.model.model).toBe(HAIKU);
   });
 
   it('uses the model named by --model', async () => {
@@ -133,8 +134,8 @@ describe('CLI --model', () => {
   });
 
   it('uses SBI_MODEL when there is no --model, and --model wins over it', async () => {
-    expect((await run([], { ...ENV, SBI_MODEL: HAIKU })).call?.model.model).toBe(HAIKU);
-    expect((await run(['--model', 'claude-sonnet-5-5'], { ...ENV, SBI_MODEL: HAIKU })).call?.model.model).toBe('claude-sonnet-5-5');
+    expect((await run([], { ...ENV, SBI_MODEL: 'claude-opus-5-5' })).call?.model.model).toBe('claude-opus-5-5');
+    expect((await run(['--model', 'claude-sonnet-5-5'], { ...ENV, SBI_MODEL: 'claude-opus-5-5' })).call?.model.model).toBe('claude-sonnet-5-5');
   });
 
   it('exits 2 for an unknown model without starting a run, even with no keys set', async () => {

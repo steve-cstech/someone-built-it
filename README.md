@@ -78,7 +78,7 @@ flowchart LR
 ```
 
 - **Sources and providers sit behind small interfaces**: the model (Anthropic Claude), web search (Brave), the App Store and GitHub. Each has one default adapter.
-- **The model is a setting.** Opus 5.5 (the default), Sonnet 5.5 or Haiku 5.5, chosen with `--model`. Every model request and every search call is priced, and each run reports what it cost.
+- **The model is a setting.** Haiku 5.5 (the default, about 12p a run), Sonnet 5.5 or Opus 5.5, chosen with `--model`. Every model request and every search call is priced, and each run reports what it cost.
 - **Model answers are checked against a schema.** A failure gets one retry. After that the candidate is dropped and listed, never guessed.
 - **The verdict is plain rules, not model judgement.** CROWDED means 5 or more direct rivals, or a free direct rival with 10,000 or more ratings. The thresholds live in [`verdict.config.json`](verdict.config.json) and are printed in every report.
 - **What counts as a direct rival** is written down in [`docs/rival-rule.md`](docs/rival-rule.md), and that file is the classify prompt: same job, same audience, and live in the chosen country.
@@ -103,7 +103,7 @@ git clone https://github.com/steve-cstech/someone-built-it.git
 cd someone-built-it
 npm install && npm run build
 cp .env.example .env    # then fill in ANTHROPIC_API_KEY and BRAVE_SEARCH_API_KEY
-node --env-file=.env dist/cli.js "A web app that helps hobby beekeepers in the UK log hive inspections" --country gb --model claude-haiku-5-5
+node --env-file=.env dist/cli.js "A web app that helps hobby beekeepers in the UK log hive inspections" --country gb
 ```
 
 Useful options: `--depth full` (opens more pages and also searches GitHub), `--json`, `--out <file>`, `--max-pages <n>`, `--browser`. Run with `--help` for the full list.

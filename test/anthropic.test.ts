@@ -46,11 +46,11 @@ describe('createAnthropicProvider', () => {
   });
 
   it('computes usd from the token counts and PRICES', async () => {
-    const { provider } = setup([reply('{"answer":"a"}', 2_000_000, 1_000_000)]);
+    const { provider } = setup([reply('{"answer":"a"}', 20_000, 10_000)]);
     const out = await provider.complete({ system: 's', user: 'u', schema, label: 't' });
-    expect(out.usage.inputTokens).toBe(2_000_000);
-    expect(out.usage.outputTokens).toBe(1_000_000);
-    expect(out.usage.usd).toBeCloseTo(2 * PRICES.inputPerMTok + PRICES.outputPerMTok, 10);
+    expect(out.usage.inputTokens).toBe(20_000);
+    expect(out.usage.outputTokens).toBe(10_000);
+    expect(out.usage.usd).toBeCloseTo((20_000 * PRICES.inputPerMTok + 10_000 * PRICES.outputPerMTok) / 1_000_000, 10);
   });
 
   it('retries once on a bad reply and sums usage over both calls', async () => {
@@ -73,19 +73,19 @@ describe('createAnthropicProvider', () => {
   });
 
   it('puts what the failed attempts cost on the SchemaError, so the caller can still count it', async () => {
-    const { provider } = setup([reply('{"wrong":1}', 1_000_000, 100_000), reply('{"wrong":2}', 1_000_000, 100_000)]);
+    const { provider } = setup([reply('{"wrong":1}', 10_000, 1_000), reply('{"wrong":2}', 10_000, 1_000)]);
     const err = await provider.complete({ system: 's', user: 'u', schema, label: 't' }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SchemaError);
     expect(usageOf(err)).toEqual({
-      inputTokens: 2_000_000,
-      outputTokens: 200_000,
-      usd: 2 * PRICES.inputPerMTok + 0.2 * PRICES.outputPerMTok,
+      inputTokens: 20_000,
+      outputTokens: 2_000,
+      usd: (20_000 * PRICES.inputPerMTok + 2_000 * PRICES.outputPerMTok) / 1_000_000,
     });
   });
 
   it('puts the cost of the first call on a network error thrown by the second', async () => {
     const boom = new Error('socket hang up');
-    const replies: unknown[] = [reply('{"wrong":1}', 1_000_000, 0), boom];
+    const replies: unknown[] = [reply('{"wrong":1}', 10_000, 0), boom];
     const create = vi.fn(async () => {
       const next = replies.shift();
       if (next instanceof Error) throw next;
@@ -94,7 +94,7 @@ describe('createAnthropicProvider', () => {
     const provider = createAnthropicProvider(loadConfig({ ANTHROPIC_API_KEY: 'test-key-not-real' }), { messages: { create } } as never);
     const err = await provider.complete({ system: 's', user: 'u', schema, label: 't' }).catch((e: unknown) => e);
     expect(err).toBe(boom);
-    expect(usageOf(err)?.usd).toBeCloseTo(PRICES.inputPerMTok, 10);
+    expect(usageOf(err)?.usd).toBeCloseTo((10_000 * PRICES.inputPerMTok) / 1_000_000, 10);
   });
 
   it('treats a reply with no text (a refusal) as a schema failure', async () => {

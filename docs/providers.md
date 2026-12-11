@@ -14,7 +14,7 @@ Sources (fetched 2026-12-10):
 ### Default model
 
 - Model id: `claude-opus-5-5` (Claude Opus 5.5). The models overview says: "If you're unsure which model to use, start with Claude Opus 5.5 for most workloads." Same id on the Claude API; no date suffix.
-- Chosen as `DEFAULT_MODEL` in `src/providers/anthropic.ts`.
+- Was `DEFAULT_MODEL` in `src/providers/anthropic.ts` until 11 Dec 2026; now available with `--model claude-opus-5-5`. See "Choosing the model".
 - Context 1M tokens, max output 128K tokens. Thinking is always on (adaptive); `thinking: {type: "disabled"}` returns a 400. Default effort is `medium`. Forced `tool_choice` (`any` / `tool`) returns a 400 on this model, which is why the structured-output route below is used rather than a forced tool call.
 - Cheaper models listed on the same page, for a later cost decision (not chosen): `claude-sonnet-5-5` $2 / $10 per MTok, `claude-haiku-5-5` $0.10 / $0.50 per MTok (up to 100K-token prompts). Whether they classify as well as Opus 5.5 is unverified.
 
@@ -30,7 +30,8 @@ Sources (fetched 2026-12-10):
 
 ### Choosing the model - added 2026-12-11
 
-- **How to choose:** `--model <id>` on the CLI and on `benchmark/run.ts`, or `SBI_MODEL` in the environment. The flag wins over the variable. The default is `claude-opus-5-5`.
+- **How to choose:** `--model <id>` on the CLI and on `benchmark/run.ts`, or `SBI_MODEL` in the environment. The flag wins over the variable. The default is `claude-haiku-5-5` (since 11 Dec 2026).
+  - Why Haiku: five real runs on 11 Dec 2026 cost $0.105 to $0.124 each, model and search together. Opus 5.5's per-token prices are 40 times Haiku's base rates, so an Opus run is estimated at about $3.80 (no Opus run has been made). Haiku's judgement is weaker in places: in those runs it counted a printable inspection template as a direct rival.
   - Only the three ids in `MODEL_PRICES` are accepted, so no run is priced as the wrong model.
   - An unknown id exits 2 before any key is checked or call is made.
 - **Recorded per run:** each report's `model` field, and so each benchmark `RunResult`, records the model used.
@@ -43,7 +44,7 @@ Sources (fetched 2026-12-10):
 - **Unverified:**
   - Whether Haiku's higher tier applies to the whole request or only to tokens past 100K. The adapter bills the whole request at the higher rate, which overstates rather than understates.
   - The skill's table is a cached copy, not cross-checked against the live pricing page.
-  - None of this has been tried against the live API. No real Haiku or Sonnet call has been made.
+  - Haiku 5.5 has been called for real: five runs on 11 Dec 2026, with structured outputs working. Sonnet 5.5 has never been called.
 
 Not modelled in the cost figure, so the figure is a slight under-estimate if these ever apply: prompt caching (the tool does not use it), the Batch API discount (not used), the 1.1x multiplier for US-only inference (`inference_geo`, not set), and the extra input tokens that structured outputs add as a system prompt (these are counted, because `usage.input_tokens` from the response already includes them). Thinking tokens are billed as output tokens and arrive in `usage.output_tokens`.
 
