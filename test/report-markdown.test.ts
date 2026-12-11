@@ -420,7 +420,10 @@ function phishReport(line: string): Report {
 describe('renderMarkdown: bare addresses in free text are not made clickable', () => {
   it.each(PHISH)('leaves the autolink triggers escaped in "%s"', (line) => {
     // The page links are meant to be links, so their targets are set aside; what is left is free text.
-    const freeText = renderMarkdown(phishReport(line)).replace(/\]\([^)]*\)/g, ']');
+    // Addresses in what could not be checked are code spans, whose contents a GFM viewer never links: set aside too.
+    const freeText = renderMarkdown(phishReport(line))
+      .replace(/\]\([^)]*\)/g, ']')
+      .replace(/`[^`]*`/g, '``');
     // Every trigger (://, @, www.) is broken by a backslash escape, so a GFM viewer prints it as plain text.
     expect(freeText).not.toMatch(/(^|[^\\])(:\/\/|@)/m);
     expect(freeText).not.toMatch(/www\.[a-z]/i);
@@ -441,5 +444,32 @@ describe('renderMarkdown: bare addresses in free text are not made clickable', (
     const md = renderMarkdown(phishReport(PHISH[0] as string));
     expect(md).toContain('(https://claybook.example/pricing)');
     expect(md).toContain('(https://maker.example/open)');
+  });
+});
+
+describe('renderMarkdown: addresses in what could not be checked', () => {
+  function withUnchecked(what: string): string {
+    const r = report();
+    r.unchecked.push({ what, reason: 'not opened: --max-pages cap reached' });
+    return renderMarkdown(r);
+  }
+
+  it('shows an address as a code span with no backslash escapes', () => {
+    const md = withUnchecked('Hive App (https://www.hive.example/a_b?x=1)');
+    expect(md).toContain('- Hive App (`https://www.hive.example/a_b?x=1`): not opened: --max-pages cap reached\n');
+  });
+
+  it('shows a bare address the same way', () => {
+    expect(withUnchecked('https://trustmrr.com/startup/hivelog')).toContain('- `https://trustmrr.com/startup/hivelog`: not opened');
+  });
+
+  it('still escapes www., @, backticks and markdown outside the address', () => {
+    const md = withUnchecked('see www.x.example, a@b.example `code` *b* (https://ok.example/p)');
+    expect(md).toContain('- see www\\.x.example, a\\@b.example \\`code\\` \\*b\\* (`https://ok.example/p`): not opened');
+  });
+
+  it('keeps a backtick or angle bracket out of the code span', () => {
+    const md = withUnchecked('x https://a.example/p`q<b>');
+    expect(md).toContain('x `https://a.example/p`\\`q\\<b\\>: not opened');
   });
 });

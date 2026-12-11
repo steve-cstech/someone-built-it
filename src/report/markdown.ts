@@ -38,11 +38,33 @@ function oneLine(text: string): string {
  * ("://", "www." and "@") is backslash-escaped too, so an address the run never opened is not clickable.
  */
 function text(value: string | undefined): string {
-  return oneLine(value ?? '')
+  return escapeFree(oneLine(value ?? ''));
+}
+
+/** The escaping of `text`, for a string that is already one line with controls removed. */
+function escapeFree(line: string): string {
+  return line
     .replace(/[\\[\]<>&`*_|~]/g, '\\$&')
     .replace(/:\/\//g, ':\\/\\/')
     .replace(/www\./gi, (m) => `${m.slice(0, 3)}\\.`)
     .replace(/@/g, '\\@');
+}
+
+/**
+ * A scheme address in free text. It stops at whitespace, parentheses (so "Name (url)" keeps its wrapper outside),
+ * backticks (so it cannot close its own code span) and angle brackets.
+ */
+const ADDRESS = /([a-z][a-z0-9+.-]*:\/\/[^\s()<>`]+)/gi;
+
+/**
+ * Like `text`, but each address is shown as a code span instead of backslash-escaped, so it reads as typed in a
+ * terminal. A GFM viewer neither links nor interprets anything inside a code span, so it is still not clickable.
+ */
+function addressesAsCode(value: string): string {
+  return oneLine(value)
+    .split(ADDRESS)
+    .map((part, i) => (i % 2 === 1 ? `\`${part}\`` : escapeFree(part)))
+    .join('');
 }
 
 /** One table cell: a single line with markdown and pipes escaped. */
@@ -114,7 +136,7 @@ const CAPPED_SHOWN = 10;
 const CAP_REASON = 'not opened: --max-pages cap reached';
 
 function uncheckedLines(unchecked: Unchecked[]): string[] {
-  const line = (x: Unchecked): string => `- ${text(x.what)}: ${text(x.reason)}`;
+  const line = (x: Unchecked): string => `- ${addressesAsCode(x.what)}: ${text(x.reason)}`;
   const capped = unchecked.filter((x) => x.reason === CAP_REASON);
   const other = unchecked.filter((x) => x.reason !== CAP_REASON);
   const more = capped.length - CAPPED_SHOWN;
