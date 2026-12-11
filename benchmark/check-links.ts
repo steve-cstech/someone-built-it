@@ -38,7 +38,7 @@ export function createStatusFetch(fetchImpl: typeof fetch): StatusFetch {
       const res = await fetchImpl(url, {
         redirect: 'manual',
         signal: AbortSignal.timeout(TIMEOUT_MS),
-        headers: { 'User-Agent': 'someone-built-it-link-check (+https://github.com/OWNER/someone-built-it)' },
+        headers: { 'User-Agent': 'someone-built-it-link-check (+https://github.com/steve-cstech/someone-built-it)' },
       });
       await res.body?.cancel();
       return { status: res.status };

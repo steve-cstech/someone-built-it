@@ -242,7 +242,7 @@ async function attempt(url: string, wantText: boolean, fetchImpl: typeof fetch):
       const res = await fetchImpl(current, {
         redirect: 'manual',
         signal,
-        headers: { 'User-Agent': 'someone-built-it-scorer (+https://github.com/OWNER/someone-built-it)' },
+        headers: { 'User-Agent': 'someone-built-it-scorer (+https://github.com/steve-cstech/someone-built-it)' },
       });
       const location = res.headers.get('location');
       if (res.status >= 300 && res.status < 400 && location) {

@@ -4,7 +4,7 @@
   "description": "Has someone built it? Check a one-sentence app idea against existing products, prices and how crowded the space is, with a link behind every claim.",
   "license": "MIT",
   "type": "module",
-  "homepage": "https://github.com/OWNER/someone-built-it",
+  "homepage": "https://github.com/steve-cstech/someone-built-it",
   "bin": {
     "someone-built-it": "dist/cli.js"
   },
