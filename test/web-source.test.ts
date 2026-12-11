@@ -59,7 +59,7 @@ describe('createWebSource', () => {
 
   it('returns no hits and no unavailable for an empty query list', async () => {
     const result = await createWebSource(new FakeSearchProvider(new Map())).search([], 'gb');
-    expect(result).toEqual({ hits: [] });
+    expect(result).toEqual({ hits: [], calls: 0, perQuery: [] });
   });
 
   it('a query the fake has no entry for yields no hits, not an error', async () => {
@@ -84,11 +84,50 @@ describe('createWebSource', () => {
     expect(odd.unavailable).toBe('web: boom');
   });
 
-  it('stops after a failure that cannot be retried (quota or bad key) instead of spending more calls', async () => {
-    const provider = new ThrowingProvider(new SearchProviderError('429 Too Many Requests (monthly quota used)', 429, false));
+  it('stops after a fatal failure (quota or bad key) instead of spending more calls', async () => {
+    const provider = new ThrowingProvider(new SearchProviderError('429 Too Many Requests (monthly quota used)', 429, false, true));
     const result = await createWebSource(provider).search([q('a'), q('b'), q('c')], 'gb');
     expect(provider.calls).toBe(1);
+    expect(result.calls).toBe(1);
     expect(result.unavailable).toMatch(/^web: 429 /);
+  });
+
+  it('keeps going after a 422 for one query: later queries still run and their hits are kept', async () => {
+    const seenQueries: string[] = [];
+    const provider: SearchProvider = {
+      name: 'picky',
+      usdPerCall: 0,
+      async search(text) {
+        seenQueries.push(text);
+        if (text === 'too long') throw new SearchProviderError('422 Unprocessable Entity from Brave Search', 422, false);
+        return [hit(`https://${text}.example/`, text)];
+      },
+    };
+    const result = await createWebSource(provider).search([q('too long'), q('b'), q('c')], 'gb');
+    expect(seenQueries).toEqual(['too long', 'b', 'c']);
+    expect(result.hits.map((h) => h.url)).toEqual(['https://b.example/', 'https://c.example/']);
+    expect(result.unavailable).toMatch(/^web: 1 of 3 searches failed \(422 /);
+  });
+
+  it('stops after three failures in a row so a provider that is down is not waited on for every query', async () => {
+    const provider = new ThrowingProvider(new SearchProviderError('0 timed out calling Brave Search', 0, true));
+    const result = await createWebSource(provider).search([q('a'), q('b'), q('c'), q('d'), q('e')], 'gb');
+    expect(provider.calls).toBe(3);
+    expect(result.calls).toBe(3);
+    expect(result.unavailable).toMatch(/^web: 0 timed out/);
+  });
+
+  it('reports the number of provider calls and one entry per query run, including empty and duplicate-only ones', async () => {
+    const provider = new FakeSearchProvider(
+      new Map([
+        ['alpha', [hit('https://a.example/', 'alpha')]],
+        ['beta', [hit('https://a.example/', 'beta')]],
+      ]),
+    );
+    const result = await createWebSource(provider).search([q('alpha'), q('beta'), q('gamma')], 'gb');
+    expect(result.calls).toBe(3);
+    expect(result.perQuery.map((p) => [p.query, p.hits.length])).toEqual([['alpha', 1], ['beta', 1], ['gamma', 0]]);
+    expect(result.hits).toHaveLength(1);
   });
 
   it('keeps the hits it got when only some queries fail, and says so as unavailable', async () => {

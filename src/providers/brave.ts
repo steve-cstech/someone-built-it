@@ -38,6 +38,8 @@ export function createBraveProvider(cfg: Config, fetchImpl: typeof fetch = fetch
       url.searchParams.set('q', q);
       url.searchParams.set('country', opts.country.toUpperCase());
       url.searchParams.set('search_lang', 'en');
+      // Brave marks query matches in titles and snippets with <strong> unless this is off.
+      url.searchParams.set('text_decorations', 'false');
       url.searchParams.set('count', String(Math.min(Math.max(1, Math.floor(opts.count)), MAX_COUNT)));
 
       let response: Response;
@@ -56,18 +58,26 @@ export function createBraveProvider(cfg: Config, fetchImpl: typeof fetch = fetch
         const body = await response.text().catch(() => '');
         const retryable =
           response.status >= 500 || (response.status === 429 && !isQuotaLimited(body));
-        const note = response.status === 429 && isQuotaLimited(body) ? ' (monthly quota used)' : '';
+        const quota = response.status === 429 && isQuotaLimited(body);
+        const note = quota ? ' (monthly quota used)' : '';
+        // A bad key, no credit, a forbidden plan or a used-up quota fail every call, not just this one.
+        const fatal = response.status === 401 || response.status === 402 || response.status === 403 || quota;
         throw new SearchProviderError(
           `${response.status} ${response.statusText || 'error'} from Brave Search${note}`,
           response.status,
           retryable,
+          fatal,
         );
       }
 
       let json: unknown;
       try {
         json = await response.json();
-      } catch {
+      } catch (err) {
+        // The timeout also covers reading the body; a stalled body is a timeout, not bad JSON.
+        if (err instanceof Error && err.name === 'TimeoutError') {
+          throw new SearchProviderError('0 timed out calling Brave Search', 0, true);
+        }
         throw new SearchProviderError('200 reply from Brave Search was not valid JSON', response.status, false);
       }
       const results = (json as { web?: { results?: unknown } } | null)?.web?.results;

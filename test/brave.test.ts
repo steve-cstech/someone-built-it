@@ -34,6 +34,7 @@ describe('createBraveProvider', () => {
     expect(url.searchParams.get('country')).toBe('GB');
     expect(url.searchParams.get('search_lang')).toBe('en');
     expect(url.searchParams.get('count')).toBe('8');
+    expect(url.searchParams.get('text_decorations')).toBe('false');
     expect(headers['X-Subscription-Token']).toBe(KEY);
     expect(headers['Accept']).toBe('application/json');
   });
@@ -77,6 +78,43 @@ describe('createBraveProvider', () => {
     const err = (await provider.search('x', { country: 'gb', count: 5 }).catch((e: unknown) => e)) as SearchProviderError;
     expect(err.status).toBe(429);
     expect(err.retryable).toBe(false);
+    expect(err.fatal).toBe(true);
+  });
+
+  it('marks a rate-limit 429 and a 5xx not fatal', async () => {
+    for (const status of [429, 503]) {
+      const provider = createBraveProvider(cfg, stub(status, { error: { code: 'RATE_LIMITED' } }));
+      const err = (await provider.search('x', { country: 'gb', count: 5 }).catch((e: unknown) => e)) as SearchProviderError;
+      expect(err.fatal).toBe(false);
+    }
+  });
+
+  it('marks 401, 402 and 403 fatal but a 400 or 422 for one query not fatal', async () => {
+    for (const [status, fatal] of [[401, true], [402, true], [403, true], [400, false], [422, false]] as const) {
+      const provider = createBraveProvider(cfg, stub(status, 'nope'));
+      const err = (await provider.search('x', { country: 'gb', count: 5 }).catch((e: unknown) => e)) as SearchProviderError;
+      expect(err.status).toBe(status);
+      expect(err.retryable).toBe(false);
+      expect(err.fatal).toBe(fatal);
+    }
+  });
+
+  it('reports a timeout while reading the body as a retryable timeout, not as bad JSON', async () => {
+    const stalled = (async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: async () => {
+        throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+      },
+    })) as unknown as typeof fetch;
+    const provider = createBraveProvider(cfg, stalled);
+    const err = (await provider.search('x', { country: 'gb', count: 5 }).catch((e: unknown) => e)) as SearchProviderError;
+    expect(err).toBeInstanceOf(SearchProviderError);
+    expect(err.status).toBe(0);
+    expect(err.retryable).toBe(true);
+    expect(err.fatal).toBe(false);
+    expect(err.message).toContain('timed out');
   });
 
   it('marks 5xx retryable and 401 and 402 not retryable', async () => {

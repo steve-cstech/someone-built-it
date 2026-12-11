@@ -1,7 +1,12 @@
 import type { Country, Query, SearchHit, SourceId } from '../types.js';
 
 export interface SourceResult {
+  /** De-duplicated across queries; the first query that found a page keeps the credit. */
   hits: SearchHit[];
+  /** Provider calls actually made, for the cost figure (a failed call may still be billed). */
+  calls: number;
+  /** One entry per query that was run, in order, with the hits that query returned before de-duplication. */
+  perQuery: Array<{ query: string; hits: SearchHit[]; error?: string }>;
   /** Set to '<id>: <reason>' when the source could not be searched fully. */
   unavailable?: string;
 }
