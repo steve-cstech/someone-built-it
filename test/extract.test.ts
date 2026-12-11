@@ -120,6 +120,63 @@ describe('extractFacts', () => {
     expect(await extractFacts(page(text), modelWith(reply({ ratingsCount: 12000 })), trail)).toEqual({ ratingsCount: 12000 });
   });
 
+  // Every written form of one count, as a store page may show it (U+00A0 no-break and U+202F narrow no-break spaces included).
+  it.each([
+    ['12 000 Ratings', 12000],
+    ['12\u00a0000 Ratings', 12000],
+    ['12\u202f000 Ratings', 12000],
+    ['12\u2009000 Ratings', 12000],
+    ['12,000 Ratings', 12000],
+    ['12.000 Ratings', 12000],
+    ["12'000 Ratings", 12000],
+    ['12K', 12000],
+    ['12K Ratings', 12000],
+    ['12k ratings', 12000],
+    ['12\u00a0K Ratings', 12000],
+    ['12 k ratings', 12000],
+    ['1.2K Ratings', 1200],
+    ['1,2K Ratings', 1200],
+    ['1.2k ratings', 1200],
+    ['1.2M Ratings', 1_200_000],
+    ['1 200 Ratings', 1200],
+    ['1\u202f200 Ratings', 1200],
+    ['1\u202f234\u202f567 Ratings', 1_234_567],
+    ['4.7 12\u202f000 Ratings', 12000],
+    ['4.7 1.2K Ratings', 1200],
+  ])('keeps the count the page writes as "%s"', async (shown, count) => {
+    expect(await extractFacts(page(`HiveLog. ${shown}.`), modelWith(reply({ ratingsCount: count })), trail)).toEqual({ ratingsCount: count });
+  });
+
+  // K and M are accepted only for the integer the abbreviation states: "12K" is 12000, never 12500 or 12.
+  it.each([
+    ['12K Ratings', 12500],
+    ['12K Ratings', 12],
+    ['12K Ratings', 120000],
+    ['12K Ratings', 11999],
+    ['1.2K Ratings', 1234],
+    ['1.2K Ratings', 12000],
+    ['1.2M Ratings', 1_200_001],
+    ['12 k ratings', 12001],
+  ])('does not take a count that the abbreviation in "%s" does not state: %i', async (shown, count) => {
+    expect(await extractFacts(page(`HiveLog. ${shown}.`), modelWith(reply({ ratingsCount: count })), trail)).toEqual({});
+  });
+
+  it.each([
+    'Count 12 000 000 Ratings',
+    'Count 12\u00a0000\u00a0000 Ratings',
+    'Count 12\u202f000\u202f000 Ratings',
+    'Count 12 000 123 Ratings',
+    'Count 12,000 000 Ratings',
+    'Count 112\u202f000 Ratings',
+    'Count 12\u202f0000 Ratings',
+    'Count 12.000.000 Ratings',
+    'Count 12,000,000 Ratings',
+    'Count 12K1 Ratings',
+    'Count 12Kb',
+  ])('does not take 12000 out of a longer number written with spaced groups: "%s"', async (text) => {
+    expect(await extractFacts(page(text), modelWith(reply({ ratingsCount: 12000 })), trail)).toEqual({});
+  });
+
   it.each(['Version 1,12,000 Ratings', 'Build 1.12.000 Ratings', 'Count 112000 Ratings', 'Count 1112 000 Ratings'])(
     'still does not take 12000 out of a longer number: "%s"',
     async (text) => {

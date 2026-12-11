@@ -95,17 +95,31 @@ function writtenForms(n: number): string[] {
     // At most two decimals, so 12500 is "12.5k" and 12345 is not offered as a rounded form.
     if (Math.abs(v * 100 - Math.round(v * 100)) > 1e-9) continue;
     const shown = String(v);
-    forms.add(`${shown}${suffix}`);
-    forms.add(`${shown.replace('.', ',')}${suffix}`);
+    for (const sep of ['', ' ']) {
+      forms.add(`${shown}${sep}${suffix}`);
+      forms.add(`${shown.replace('.', ',')}${sep}${suffix}`);
+    }
   }
   return [...forms];
 }
 
-/** True when the page text shows this whole number as a number of its own, not as part of a longer one. */
+/** A K or M (or "million", "thousand") straight after a number, with or without a space: the number is then scaled. */
+const SCALE_WORD = '(?:k|m|mn|mio|million|thousand)(?![a-z0-9])';
+
+/**
+ * True when the page text shows this whole number as a number of its own, not as part of a longer one.
+ *
+ * Abbreviations: "12K" and "1.2M" are accepted only for the integer they state (12000 for "12K", 1200000 for
+ * "1.2M"), because `writtenForms` offers an abbreviated form only when it is exact. So 12500 is not found in "12K",
+ * and 12 is not found in it either: a bare number followed by a scale word ("12K", "12 k", "12 million") is a scaled
+ * number, not itself. Grouped digits ("12 000", "12\u00a0000", "12,000") must not be a slice of a longer grouped
+ * number: no digit before, and nothing after that continues the groups ("12 000 000", "12,000 000", "12 000 123").
+ * (Every kind of space, no-break and narrow no-break included, is one plain space after `squash`.)
+ */
 function numberOnPage(n: number, haystack: string): boolean {
   if (!Number.isInteger(n) || n < 0) return false;
   return writtenForms(n).some((form) => {
-    const tail = /[a-z]$/.test(form) ? '(?![a-z0-9])' : '(?!\\d)(?![.,]\\d)';
+    const tail = /[a-z]$/.test(form) ? '(?![a-z0-9])' : `(?!\\d)(?![.,]\\d)(?![ '’]\\d{3}(?!\\d))(?! ?${SCALE_WORD})`;
     // Not the end of a longer number: no digit just before, and no digit plus a separator just before ("1,12,000").
     // A digit and a space is allowed: a star rating often sits right before the count ("4.7 12K Ratings").
     return new RegExp(`(?<!\\d)(?<!\\d[.,'’])${escapeRegExp(form)}${tail}`).test(haystack);
