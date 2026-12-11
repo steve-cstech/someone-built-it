@@ -83,10 +83,16 @@ export function addRefused(unchecked: Unchecked[], name: string, url: string, re
  * http against https collapse (Review Focus 2) while a shared host (Reddit, YouTube, news) never merges
  * different pages. Hits that are not public http(s) hosts (localhost, *.local, *.internal, IP literals, other
  * schemes) are dropped, trailed and, when `unchecked` is given, added to it with the reason (the report lists them
- * under "What I could not check"). Order: (1) App Store, (2) web hits on a product-like page, (3) other web hits on a
+ * under "What I could not check"). With `options.perPage` every distinct page (by `normaliseUrl`) is its own candidate
+ * and keeps the address the search gave. Order: (1) App Store, (2) web hits on a product-like page, (3) other web hits on a
  * product's own domain, (4) shared-host hits; first-seen order within a group.
  */
-export function toCandidates(hits: SearchHit[], trail?: TrailWriter, unchecked?: Unchecked[]): Candidate[] {
+export function toCandidates(
+  hits: SearchHit[],
+  trail?: TrailWriter,
+  unchecked?: Unchecked[],
+  options: { perPage?: boolean } = {},
+): Candidate[] {
   const groups = new Map<string, SearchHit[]>();
   for (const hit of hits) {
     // Only public web hosts are candidates. The fetch step refuses private addresses again at connection time.
@@ -96,7 +102,9 @@ export function toCandidates(hits: SearchHit[], trail?: TrailWriter, unchecked?:
       if (unchecked) addRefused(unchecked, hit.title, hit.url, refusal);
       continue;
     }
-    const key = rivalKey({ url: hit.url, name: hit.title, appStoreId: hit.appStoreId });
+    // perPage: the page a search returned is the page to read (a founder's post on a multi-post host), so one
+    // candidate per distinct address, and never the host's root in its place.
+    const key = options.perPage ? `page:${normaliseUrl(hit.url)}` : rivalKey({ url: hit.url, name: hit.title, appStoreId: hit.appStoreId });
     const group = groups.get(key);
     if (group) group.push(hit);
     else groups.set(key, [hit]);

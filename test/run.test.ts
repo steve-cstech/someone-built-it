@@ -802,6 +802,17 @@ describe('runPipeline earnings step', () => {
     expect(report.pagesOpened).toBe(2);
   });
 
+  it('does not send the earnings searches when the page cap is already used up, and says so', async () => {
+    const { opts, searched, labels } = buildWorld(world());
+    const { report, cost, runDir } = await runPipeline({ ...opts, maxPages: 1 });
+    for (const q of earningsQueries(MINI_IDEA)) expect(searched).not.toContain(q.text);
+    expect(labels).not.toContain('earnings');
+    expect(report.earnings).toEqual([]);
+    expect(report.unchecked).toContainEqual({ what: 'earnings search', reason: 'not run: --max-pages cap already reached' });
+    expect(cost.searchCalls).toBe(searched.length);
+    expect(decisionsOf(runDir).find((d) => d.step === 'earnings')).toBeDefined();
+  });
+
   it('bills the two earnings searches as search calls', async () => {
     const { opts, searched } = buildWorld(world());
     const { cost } = await runPipeline(opts);

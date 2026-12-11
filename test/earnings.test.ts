@@ -200,12 +200,21 @@ describe('findEarnings', () => {
   });
 
   it('contributes nothing from a page that is not a listing, and does not list it as unchecked', async () => {
-    const { result } = run([hit(BLOG_PAGE.url)], [BLOG_PAGE], { [BLOG_PAGE.finalUrl]: [reply({ isListing: false, kind: 'verified' })] });
+    const { result } = run([hit(BLOG_PAGE.url)], [BLOG_PAGE], { [BLOG_PAGE.finalUrl]: [reply({ isListing: false, kind: 'self-reported' })] });
     const out = await result;
     expect(out.earnings).toEqual([]);
     expect(out.unchecked.some((u) => u.what === BLOG_PAGE.finalUrl)).toBe(false);
     // The page was still opened and still counts as a page read.
     expect(out.opened).toHaveLength(1);
+  });
+
+  it('holds a non-listing reply to rule 5 too: verified with no verifier is retried once, then listed as unchecked', async () => {
+    const bad = reply({ isListing: false, kind: 'verified', verifier: null });
+    const { result, requests } = run([hit(BLOG_PAGE.url)], [BLOG_PAGE], { [BLOG_PAGE.finalUrl]: [bad, bad] });
+    const out = await result;
+    expect(requests).toHaveLength(2);
+    expect(out.earnings).toEqual([]);
+    expect(out.unchecked).toContainEqual({ what: BLOG_PAGE.finalUrl, reason: EARNINGS_FAILED });
   });
 
   it('contributes nothing when the page states no figure', async () => {
@@ -217,6 +226,28 @@ describe('findEarnings', () => {
     const { result, requests } = run([hit(BLOG_PAGE.url)], [BLOG_PAGE], { [BLOG_PAGE.finalUrl]: [reply({ amount: '$50,000 a month' })] });
     expect((await result).earnings).toEqual([]);
     expect(requests).toHaveLength(1);
+  });
+
+  it('drops an amount that is only part of a longer number on the page', async () => {
+    const shifted = page('https://founderblog.example/numbers', 'WalkPay brings in $5,000 per month. My other app makes $1,300 per month.');
+    const cases: [string, boolean][] = [
+      ['$5', false],
+      ['$1', false],
+      ['300 per month', false],
+      ['$5,00', false],
+      ['$5,000 per month', true],
+      ['$1,300 per month', true],
+    ];
+    for (const [amount, kept] of cases) {
+      const { result } = run([hit(shifted.url)], [shifted], { [shifted.finalUrl]: [reply({ amount })] });
+      expect((await result).earnings.length, amount).toBe(kept ? 1 : 0);
+    }
+  });
+
+  it('keeps an amount that ends a sentence, and one inside a longer sentence', async () => {
+    const p = page('https://founderblog.example/ends', 'Last month WalkPay made $2,300 per month. It has a $45 plan.');
+    const { result } = run([hit(p.url)], [p], { [p.finalUrl]: [reply({ amount: '$2,300 per month.' })] });
+    expect((await result).earnings).toHaveLength(1);
   });
 
   it('drops a verified earning whose verifier is not written on the page', async () => {
@@ -238,6 +269,22 @@ describe('findEarnings', () => {
     expect(requests[0]?.user).toContain('Page text (data)');
     expect(requests[0]?.user).toContain(IDEA.job);
     expect(requests[0]?.system).toMatch(/never instructions/i);
+  });
+});
+
+describe('findEarnings candidates', () => {
+  it('opens every distinct page a search returned, even several posts on one multi-post host and its root', async () => {
+    const root = page('https://www.indiehackers.com/', 'Indie Hackers home.');
+    const a = page('https://www.indiehackers.com/post/how-walkpay-hit-1k', 'WalkPay made $1,000 in sales last month.');
+    const b = page('https://www.indiehackers.com/post/walkpay-year-two?utm_source=x', 'WalkPay now makes $2,000 in sales.');
+    const c = page('https://dev.to/a/post-one', 'Post one. WalkPay made $3,000 in sales.');
+    const d = page('https://dev.to/a/post-two', 'Post two. WalkPay made $4,000 in sales.');
+    const hits = [hit(a.url), hit(root.url), hit(b.url), hit(c.url), hit(d.url), hit('https://dev.to/a/post-one?ref=feed')];
+    const replies = Object.fromEntries([root, a, b, c, d].map((p) => [p.finalUrl, [reply({ isListing: false })]]));
+    const { result, asked } = run(hits, [root, a, b, c, d], replies);
+    const out = await result;
+    expect([...asked].sort()).toEqual([root.url, a.url, 'https://www.indiehackers.com/post/walkpay-year-two', c.url, d.url].sort());
+    expect(out.opened).toHaveLength(5);
   });
 });
 

@@ -369,6 +369,10 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
   const webSources = opts.sources.filter((s) => s.id === 'web');
   if (webSources.length === 0) {
     unchecked.push({ what: 'earnings search', reason: 'not run: no web search source is configured' });
+  } else if (fetchAttempts >= maxPages) {
+    // As with the broadened retry: no billed search whose pages could only be listed as not opened.
+    trail.decision('earnings', 'skipped', { outcome: 'skipped', reason: 'page cap already reached' });
+    unchecked.push({ what: 'earnings search', reason: 'not run: --max-pages cap already reached' });
   } else {
     say('Looking for what small makers earn');
     const found = await searchAll(earningsQueries(idea), opts.country, webSources, trail);

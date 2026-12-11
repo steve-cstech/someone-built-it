@@ -33,6 +33,25 @@ describe('toCandidates', () => {
     expect(e?.url).toBe('https://e.com/plans');
   });
 
+  it('with perPage, keeps one candidate per distinct page and never swaps in the site root', () => {
+    const out = toCandidates(
+      [
+        hit('https://www.indiehackers.com/post/one'),
+        hit('https://www.indiehackers.com/post/two?utm_source=x'),
+        hit('https://www.indiehackers.com/'),
+        hit('http://indiehackers.com/post/one/'),
+      ],
+      undefined,
+      undefined,
+      { perPage: true },
+    );
+    expect(out.map((c) => c.url)).toEqual([
+      'https://www.indiehackers.com/post/one',
+      'https://www.indiehackers.com/post/two',
+      'https://www.indiehackers.com/',
+    ]);
+  });
+
   it('keeps the first hit when no hit for a site is product-like', () => {
     const [c] = toCandidates([hit('https://f.com/blog/one'), hit('https://f.com/blog/two')]);
     expect(c?.url).toBe('https://f.com/blog/one');

@@ -5,7 +5,7 @@ import { normaliseUrl } from '../match.js';
 import { SchemaError, type ModelProvider } from '../providers/model.js';
 import type { TrailWriter } from '../trail/writer.js';
 import type { Earning, Idea, OpenedPage, SearchHit, Unchecked } from '../types.js';
-import { squash, textOnPage } from './extract.js';
+import { figureOnPage, squash, textOnPage } from './extract.js';
 import { openCandidates, OPEN_CONCURRENCY, toCandidates } from './open.js';
 
 /** What the report's "What I could not check" says for a page whose earnings the model could not give in a valid reply. */
@@ -59,8 +59,9 @@ type Reply = z.infer<typeof earningsSchema>;
 
 /** Honesty rule 5, in code: a verified figure names the service that verified it. Also a team size is a whole number of at least 1. */
 function validate(v: Reply): string | undefined {
-  if (!v.isListing) return undefined;
+  // Checked before the isListing test, so a reply of any kind that says "verified" names its verifier.
   if (v.kind === 'verified' && (v.verifier ?? '').trim() === '') return 'kind is "verified" but verifier is null: name the verifying service shown on the page, or use "self-reported"';
+  if (!v.isListing) return undefined;
   if (v.teamSize !== null && v.teamSize < 1) return 'teamSize must be at least 1, or null when the page does not state it';
   if (v.who.trim() === '') return 'who is empty';
   return undefined;
@@ -125,7 +126,7 @@ async function readPage(idea: Idea, page: OpenedPage, model: ModelProvider, trai
   if (!value.isListing) return drop('not a listing or a founder post with a revenue figure');
   const amount = (value.amount ?? '').trim();
   if (amount === '') return drop('the page states no figure');
-  if (!textOnPage(amount, haystack)) return drop('the figure is not written on the page');
+  if (!figureOnPage(amount, haystack)) return drop('the figure is not written on the page');
   const verifier = value.kind === 'verified' ? (value.verifier ?? '').trim() : '';
   if (value.kind === 'verified' && !textOnPage(verifier, haystack)) return drop('the verifier is not written on the page');
 
@@ -192,7 +193,7 @@ export async function findEarnings(idea: Idea, hits: SearchHit[], opts: Earnings
   }
 
   // toCandidates also drops anything that is not a public web host and lists it as unchecked.
-  const all = toCandidates(allowed, opts.trail, unchecked);
+  const all = toCandidates(allowed, opts.trail, unchecked, { perPage: true });
   const chosen = all.slice(0, EARNINGS_MAX_PAGES);
   if (all.length > chosen.length) {
     unchecked.push({

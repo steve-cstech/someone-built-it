@@ -128,6 +128,22 @@ export function textOnPage(clean: string, haystack: string): boolean {
 }
 
 /**
+ * `textOnPage` for a figure ("$2,300 per month"): the text must also not be a slice of a longer number. An edge that
+ * is a digit is not allowed to touch another digit, or a digit and a separator, on the page, so "$5" is not found in
+ * "$5,000" and "300 per month" is not found in "$1,300 per month".
+ */
+export function figureOnPage(clean: string, haystack: string): boolean {
+  if (!textOnPage(clean, haystack)) return false;
+  const needle = squash(clean);
+  const chars = [...needle];
+  const before = WORD_CHAR.test(chars[0]!) ? '(?<![\\p{L}\\p{N}])' : '';
+  const after = WORD_CHAR.test(chars[chars.length - 1]!) ? '(?![\\p{L}\\p{N}])' : '';
+  const digitBefore = /\d/.test(chars[0]!) ? "(?<!\\d[.,'’])" : '';
+  const digitAfter = /\d/.test(chars[chars.length - 1]!) ? '(?![.,]\\d)' : '';
+  return new RegExp(`${before}${digitBefore}${escapeRegExp(needle)}${after}${digitAfter}`, 'u').test(haystack);
+}
+
+/**
  * Reads the facts the report's tables show, from one opened page. A text fact that is not on the page (as whole words) is dropped
  * and not retried: asking again would only invite a better-sounding guess. `ratingsCount` is held to the same
  * standard (the number must be written on the page), because CROWDED rule 2 rests on it. `isFree` and `freeTier`
