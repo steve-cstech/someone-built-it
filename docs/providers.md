@@ -255,7 +255,7 @@ Sources (fetched 2026-12-11):
 
 ### Tool name, versions, price
 
-- Tool `name`: `web_search`. Three versions exist: `web_search_20250305` (basic), `web_search_20260209` (adds dynamic filtering, where the model writes code to filter results before they reach the context window), `web_search_20260318` (adds `response_inclusion`). Used: `web_search_20260318`, the newest (`WEB_SEARCH_TOOL_TYPE` in `src/providers/anthropic.ts`).
+- Tool `name`: `web_search`. Three versions exist: `web_search_20250305` (basic), `web_search_20260209` (adds dynamic filtering, where the model writes code to filter results before they reach the context window), `web_search_20260318` (adds `response_inclusion`). Used: `web_search_20260318`, the newest (`WEB_SEARCH_TOOL_TYPE` in `benchmark/web-search.ts`).
 - `claude-opus-5-5` is on the page's supported-model list.
 - Price, on the Claude API: "$10 USD per 1,000 searches, plus standard token costs for search-generated content" (pricing page and tool page, same sentence). So **$0.01 per search**, `WEB_SEARCH_USD_PER_SEARCH`. Search results count as input tokens, "both while Claude keeps searching within a turn and in later conversation turns". "A web search that fails with an error is not billed." Each search counts as one use regardless of the number of results.
 - Searches billed are reported in `usage.server_tool_use.web_search_requests`. The adapter sums that field over every request of a call. Whether a search that returns no results is counted there is not stated (unverified); the docs say only that it returns an empty list rather than an error.

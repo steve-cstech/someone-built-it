@@ -2,13 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { loadConfig } from '../src/config.js';
 import {
-  DEFAULT_MODEL,
-  PRICES,
   WEB_SEARCH_MAX_CONTINUATIONS,
   WEB_SEARCH_TOOL_TYPE,
   WEB_SEARCH_USD_PER_SEARCH,
-  createAnthropicProvider,
-} from '../src/providers/anthropic.js';
+  createWebSearchModel,
+} from '../benchmark/web-search.js';
+import { DEFAULT_MODEL, PRICES } from '../src/providers/anthropic.js';
 import { SchemaError, usageOf } from '../src/providers/model.js';
 
 const schema = z.array(z.object({ name: z.string(), url: z.string().url() }));
@@ -35,7 +34,7 @@ const cite = (url: string): Block => ({ type: 'web_search_result_location', url,
 
 function setup(replies: unknown[]) {
   const create = vi.fn(() => Promise.resolve(replies.shift()));
-  const provider = createAnthropicProvider(loadConfig({ ANTHROPIC_API_KEY: 'test-key-not-real' }), { messages: { create } } as never);
+  const provider = createWebSearchModel(loadConfig({ ANTHROPIC_API_KEY: 'test-key-not-real' }), { messages: { create } } as never);
   return { create, provider };
 }
 
@@ -44,14 +43,10 @@ const body = (create: ReturnType<typeof vi.fn>, n: number): Record<string, unkno
 const answer = text('Two tools: Alpha (https://alpha.example/) and Beta (https://beta.example/).', [cite('https://alpha.example/')]);
 const converted = (): Block => text(JSON.stringify({ result: [{ name: 'Alpha', url: 'https://alpha.example/' }, { name: 'Beta', url: 'https://beta.example/' }] }));
 
-describe('completeWithWebSearch (Anthropic adapter)', () => {
-  it('is offered by the adapter', () => {
-    expect(typeof setup([]).provider.completeWithWebSearch).toBe('function');
-  });
-
+describe('completeWithWebSearch (Anthropic web search model for the baseline)', () => {
   it('searches first with the dated server tool, without a structured-output format, then converts the answer', async () => {
     const { create, provider } = setup([reply([answer], { searches: 2 }), reply([converted()])]);
-    const out = await provider.completeWithWebSearch!({ system: 'SYS', user: 'USR', schema, label: 'baseline' });
+    const out = await provider.completeWithWebSearch({ system: 'SYS', user: 'USR', schema, label: 'baseline' });
     expect(out.value).toEqual([
       { name: 'Alpha', url: 'https://alpha.example/' },
       { name: 'Beta', url: 'https://beta.example/' },
@@ -78,7 +73,7 @@ describe('completeWithWebSearch (Anthropic adapter)', () => {
 
   it('wraps the schema in an object so a root array is never sent as the output format', async () => {
     const { create, provider } = setup([reply([answer], { searches: 1 }), reply([converted()])]);
-    await provider.completeWithWebSearch!({ system: 'SYS', user: 'USR', schema, label: 'baseline' });
+    await provider.completeWithWebSearch({ system: 'SYS', user: 'USR', schema, label: 'baseline' });
     const sent = (body(create, 1).output_config as { format: { schema: { type?: string; properties?: Record<string, unknown> } } }).format.schema;
     expect(sent.type).toBe('object');
     expect(Object.keys(sent.properties ?? {})).toEqual(['result']);
@@ -86,7 +81,7 @@ describe('completeWithWebSearch (Anthropic adapter)', () => {
 
   it('gives the converting call the answer, the request and the cited addresses, and nothing else from the search', async () => {
     const { create, provider } = setup([reply([answer], { searches: 1 }), reply([converted()])]);
-    await provider.completeWithWebSearch!({ system: 'LIST THEM', user: 'AN IDEA', schema, label: 'baseline' });
+    await provider.completeWithWebSearch({ system: 'LIST THEM', user: 'AN IDEA', schema, label: 'baseline' });
     const second = body(create, 1);
     const user = (second.messages as { content: string }[])[0]?.content ?? '';
     expect(user).toContain('Two tools: Alpha');
@@ -100,7 +95,7 @@ describe('completeWithWebSearch (Anthropic adapter)', () => {
       reply([answer], { input: 20_000, output: 1_000, searches: 3 }),
       reply([converted()], { input: 10_000, output: 500 }),
     ]);
-    const out = await provider.completeWithWebSearch!({ system: 's', user: 'u', schema, label: 'baseline' });
+    const out = await provider.completeWithWebSearch({ system: 's', user: 'u', schema, label: 'baseline' });
     expect(out.usage.searches).toBe(3);
     expect(out.usage.inputTokens).toBe(30_000);
     expect(out.usage.outputTokens).toBe(1_500);
@@ -116,7 +111,7 @@ describe('completeWithWebSearch (Anthropic adapter)', () => {
       reply([answer], { input: 200, output: 20, searches: 1 }),
       reply([converted()], { input: 300, output: 30 }),
     ]);
-    const out = await provider.completeWithWebSearch!({ system: 's', user: 'u', schema, label: 'baseline' });
+    const out = await provider.completeWithWebSearch({ system: 's', user: 'u', schema, label: 'baseline' });
     expect(create).toHaveBeenCalledTimes(3);
     const continued = body(create, 1);
     expect(continued.messages).toEqual([
@@ -132,7 +127,7 @@ describe('completeWithWebSearch (Anthropic adapter)', () => {
     const paused = (): unknown => reply([{ type: 'server_tool_use', id: 'x', name: 'web_search', input: {} }], { stop: 'pause_turn', input: 100, output: 10, searches: 1 });
     const replies = Array.from({ length: WEB_SEARCH_MAX_CONTINUATIONS + 5 }, paused);
     const { create, provider } = setup(replies);
-    const err = await provider.completeWithWebSearch!({ system: 's', user: 'u', schema, label: 'baseline' }).catch((e: unknown) => e);
+    const err = await provider.completeWithWebSearch({ system: 's', user: 'u', schema, label: 'baseline' }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).message).toMatch(/pause_turn/);
     expect(create).toHaveBeenCalledTimes(WEB_SEARCH_MAX_CONTINUATIONS + 1);
@@ -143,7 +138,7 @@ describe('completeWithWebSearch (Anthropic adapter)', () => {
 
   it('fails, with the spend recorded, when the search reply has no text (a refusal), and never converts an empty answer', async () => {
     const { create, provider } = setup([reply([], { stop: 'refusal', input: 400, output: 0, searches: 1 })]);
-    const err = await provider.completeWithWebSearch!({ system: 's', user: 'u', schema, label: 'baseline' }).catch((e: unknown) => e);
+    const err = await provider.completeWithWebSearch({ system: 's', user: 'u', schema, label: 'baseline' }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).message).toMatch(/refusal/);
     expect(create).toHaveBeenCalledTimes(1);
@@ -155,7 +150,7 @@ describe('completeWithWebSearch (Anthropic adapter)', () => {
     async (stop) => {
       const partial = text("I can't help with that. Alpha (https://alpha.example/)");
       const { create, provider } = setup([reply([partial], { stop, input: 400, output: 100, searches: 1 }), reply([text(JSON.stringify({ result: [] }))])]);
-      const err = await provider.completeWithWebSearch!({ system: 's', user: 'u', schema, label: 'baseline' }).catch((e: unknown) => e);
+      const err = await provider.completeWithWebSearch({ system: 's', user: 'u', schema, label: 'baseline' }).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(Error);
       expect((err as Error).message).toContain(stop);
       expect(create).toHaveBeenCalledTimes(1);
@@ -169,7 +164,7 @@ describe('completeWithWebSearch (Anthropic adapter)', () => {
       reply([text('{"result":"nope"}')], { input: 200, output: 20 }),
       reply([converted()], { input: 300, output: 30 }),
     ]);
-    const out = await provider.completeWithWebSearch!({ system: 's', user: 'u', schema, label: 'baseline' });
+    const out = await provider.completeWithWebSearch({ system: 's', user: 'u', schema, label: 'baseline' });
     expect(out.value).toHaveLength(2);
     expect(create).toHaveBeenCalledTimes(3);
     expect(out.usage.inputTokens).toBe(600);
@@ -178,7 +173,7 @@ describe('completeWithWebSearch (Anthropic adapter)', () => {
   it('throws SchemaError after the conversion fails twice, with the whole spend on it', async () => {
     const bad = (): unknown => reply([text('{"result":1}')], { input: 200, output: 20 });
     const { provider } = setup([reply([answer], { searches: 1, input: 100, output: 10 }), bad(), bad()]);
-    const err = await provider.completeWithWebSearch!({ system: 's', user: 'u', schema, label: 'baseline' }).catch((e: unknown) => e);
+    const err = await provider.completeWithWebSearch({ system: 's', user: 'u', schema, label: 'baseline' }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SchemaError);
     expect(usageOf(err)?.usd).toBeCloseTo((500 * PRICES.inputPerMTok + 50 * PRICES.outputPerMTok) / 1_000_000 + WEB_SEARCH_USD_PER_SEARCH, 10);
   });
@@ -189,7 +184,7 @@ describe('completeWithWebSearch (Anthropic adapter)', () => {
       reply([answer], { searches: 0 }),
       reply([converted()]),
     ]);
-    await provider.completeWithWebSearch!({ system: 's', user: 'u', schema, label: 'baseline' });
+    await provider.completeWithWebSearch({ system: 's', user: 'u', schema, label: 'baseline' });
     const user = ((body(create, 2).messages as { content: string }[])[0]?.content) ?? '';
     expect(user).toContain('Two tools: Alpha');
     expect(user).not.toContain("I'll search now.");
@@ -204,7 +199,7 @@ describe('completeWithWebSearch (Anthropic adapter)', () => {
     const failed: Block = { type: 'web_search_tool_result', tool_use_id: 't', content: { type: 'web_search_tool_result_error', error_code: 'unavailable' } };
     const dup = text('see also', [cite('https://alpha.example/')]);
     const { create, provider } = setup([reply([results, failed, answer, dup], { searches: 2 }), reply([converted()])]);
-    await provider.completeWithWebSearch!({ system: 's', user: 'u', schema, label: 'baseline' });
+    await provider.completeWithWebSearch({ system: 's', user: 'u', schema, label: 'baseline' });
     const user = ((body(create, 1).messages as { content: string }[])[0]?.content) ?? '';
     expect(user.match(/https:\/\/alpha\.example\//g)?.length).toBeGreaterThanOrEqual(1);
     expect(user).toContain('https://gamma.example/');

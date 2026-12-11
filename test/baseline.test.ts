@@ -11,9 +11,10 @@ import {
   runBaseline,
 } from '../benchmark/baseline.js';
 import { runBenchmark, type BenchIo } from '../benchmark/run.js';
+import type { WebSearchModel, WebSearchUsage } from '../benchmark/web-search.js';
 import { loadConfig } from '../src/config.js';
 import { spentOf } from '../src/pipeline/run.js';
-import type { CompleteRequest, ModelProvider, ModelUsage } from '../src/providers/model.js';
+import type { CompleteRequest } from '../src/providers/model.js';
 import { attachUsage } from '../src/providers/model.js';
 import { ReportSchema } from '../src/report/schema.js';
 
@@ -25,14 +26,11 @@ function aCase(id = 'D1'): Case {
 }
 
 type Products = { name: string; url: string }[];
-type WebUsage = ModelUsage & { searches: number };
-
-function fakeModel(products: Products, usage: WebUsage = { inputTokens: 1000, outputTokens: 200, usd: 0.07, searches: 4 }) {
+function fakeModel(products: Products, usage: WebSearchUsage = { inputTokens: 1000, outputTokens: 200, usd: 0.07, searches: 4 }) {
   const calls: CompleteRequest<unknown>[] = [];
-  const model: ModelProvider = {
+  const model: WebSearchModel = {
     name: 'anthropic',
     model: 'claude-opus-5-5',
-    complete: () => Promise.reject(new Error('complete must not be used by the baseline')),
     completeWithWebSearch: <T,>(req: CompleteRequest<T>) => {
       calls.push(req as CompleteRequest<unknown>);
       return Promise.resolve({ value: req.schema.parse(products), usage });
@@ -129,16 +127,10 @@ describe('runBaseline', () => {
     expect(JSON.stringify(result)).not.toContain(KEY);
   });
 
-  it('refuses a model without web search, before any call', async () => {
-    const model: ModelProvider = { name: 'x', model: 'x', complete: () => Promise.reject(new Error('no')) };
-    await expect(runBaseline(aCase(), model, { thresholds })).rejects.toThrow(/web search/i);
-  });
-
   it('records on a failed run what the failed call cost, so the runner can count it', async () => {
-    const model: ModelProvider = {
+    const model: WebSearchModel = {
       name: 'anthropic',
       model: 'm',
-      complete: () => Promise.reject(new Error('no')),
       completeWithWebSearch: () => Promise.reject(attachUsage(new Error('boom'), { inputTokens: 1, outputTokens: 1, usd: 0.04 })),
     };
     const err = await runBaseline(aCase(), model, { thresholds }).catch((e: unknown) => e);
@@ -170,7 +162,7 @@ describe('the baseline through the benchmark runner', () => {
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-  function deps(model: ModelProvider) {
+  function deps(model: WebSearchModel) {
     const cases = ['D1', 'D2'].map((id) => aCase(id));
     const split: Split = { development: ['D1', 'D2'], heldBack: [] };
     return {

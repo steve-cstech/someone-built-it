@@ -5,8 +5,7 @@ import { loadConfig, type Config } from '../src/config.js';
 import { rivalKey, storeIds, normaliseUrl } from '../src/match.js';
 import { redactDeep } from '../src/redact.js';
 import { attachSpend } from '../src/pipeline/run.js';
-import { createAnthropicProvider } from '../src/providers/anthropic.js';
-import { usageOf, type ModelProvider } from '../src/providers/model.js';
+import { usageOf } from '../src/providers/model.js';
 import { buildReport } from '../src/report/build.js';
 import { hostRefusal } from '../src/sources/netguard.js';
 import type { Rival, RunResult, Thresholds, Unchecked } from '../src/types.js';
@@ -20,6 +19,7 @@ import {
   type BenchIo,
   type BenchOptions,
 } from './run.js';
+import { createWebSearchModel, type WebSearchModel } from './web-search.js';
 
 /** The spec's system instruction, word for word. The idea is the user message. */
 export const BASELINE_SYSTEM = 'list existing products that do this, with links';
@@ -44,8 +44,7 @@ export interface BaselineOptions {
  * only (rule 1 is not applied to it), so its `model` field says `baseline`.
  * `cost.modelUsd` holds the tokens and the per-search fee together; `cost.searchUsd` is 0.
  */
-export async function runBaseline(c: Case, model: ModelProvider, opts: BaselineOptions): Promise<RunResult> {
-  if (!model.completeWithWebSearch) throw new Error(`The ${model.name} model provider has no web search, so it cannot run the baseline`);
+export async function runBaseline(c: Case, model: WebSearchModel, opts: BaselineOptions): Promise<RunResult> {
   const secrets = opts.secrets ?? [];
   const started = Date.now();
   let out;
@@ -125,7 +124,7 @@ export async function runBaseline(c: Case, model: ModelProvider, opts: BaselineO
 }
 
 /** A `BenchDeps.runCase` that runs the baseline. It opens no pages, so the case's cache folder is not used. */
-export function createBaselineRunCase(model: ModelProvider, opts: BaselineOptions): BenchDeps['runCase'] {
+export function createBaselineRunCase(model: WebSearchModel, opts: BaselineOptions): BenchDeps['runCase'] {
   return (c) => runBaseline(c, model, opts);
 }
 
@@ -153,7 +152,7 @@ async function main(): Promise<number> {
   return runBenchmark(opts, io, {
     loadCases: () => loadCases(),
     loadSplit: () => loadSplit(),
-    runCase: (c, ctx) => (live ??= createBaselineRunCase(createAnthropicProvider(cfg), { thresholds: cfg.thresholds, secrets: cfg.secrets() }))(c, ctx),
+    runCase: (c, ctx) => (live ??= createBaselineRunCase(createWebSearchModel(cfg), { thresholds: cfg.thresholds, secrets: cfg.secrets() }))(c, ctx),
     resultsRoot: resolve(RESULTS_DIR),
     sharedCacheDir: cfg.cacheDir,
     secrets: cfg.secrets(),
