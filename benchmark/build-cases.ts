@@ -17,16 +17,35 @@ const AUDIENCE_COLUMN = 'Who has the problem';
  * `Spend` and `Gap` columns are numeric scores, not evidence).
  */
 export const EVIDENCE_HEADER = /^.+: (evidence|link)$/;
-/** The link count the spec reports for the real spreadsheet (across 104 sites). */
+/** The link count the spec reports for the real spreadsheet: link occurrences across the link columns. */
 export const EXPECTED_LINKS = 493;
+/** The number of distinct sites the spec reports for the real spreadsheet. */
+export const EXPECTED_SITES = 104;
 
-/** Says whether a link count is acceptable; zero is a failure, any other mismatch is a warning. */
-export function linkCountReport(count: number): { ok: boolean; message: string } {
-  if (count === 0) return { ok: false, message: 'ERROR: 0 evidence links found; the evidence columns are wrong.' };
-  if (count !== EXPECTED_LINKS) {
-    return { ok: true, message: `WARNING: ${count} evidence links found, the spec says ${EXPECTED_LINKS}.` };
+/**
+ * Link figures for a spreadsheet. `occurrences` counts links in the evidence cells before any
+ * de-duplication (a link shown as both a cell's text and its hyperlink target counts once for that
+ * cell); `distinctPerRow` is what the drafts keep, each link once per row; `sites` is the number of
+ * distinct hosts among the kept links, ignoring a leading `www.`.
+ */
+export interface LinkStats {
+  occurrences: number;
+  distinctPerRow: number;
+  sites: number;
+}
+
+/** Says whether the link figures are acceptable; no links at all is a failure, a mismatch with the spec a warning. */
+export function linkCountReport(stats: LinkStats): { ok: boolean; message: string } {
+  const { occurrences, distinctPerRow, sites } = stats;
+  if (occurrences === 0) return { ok: false, message: 'ERROR: 0 evidence links found; the evidence columns are wrong.' };
+  const summary =
+    `${occurrences} link occurrences in the evidence columns (spec: ${EXPECTED_LINKS}); ` +
+    `${distinctPerRow} distinct links kept (each link once per row); ` +
+    `${sites} distinct sites (spec: ${EXPECTED_SITES}).`;
+  if (occurrences !== EXPECTED_LINKS || sites !== EXPECTED_SITES) {
+    return { ok: true, message: `WARNING: ${summary}` };
   }
-  return { ok: true, message: `Link count matches the spec (${EXPECTED_LINKS}).` };
+  return { ok: true, message: `Link figures match the spec: ${summary}` };
 }
 
 function linksIn(text: string): string[] {
@@ -41,7 +60,15 @@ function cellLinks(cell: ExcelJS.Cell): string[] {
   if (value && typeof value === 'object' && 'formula' in value && typeof value.formula === 'string') {
     parts.push(value.formula);
   }
-  return parts.flatMap(linksIn);
+  return [...new Set(parts.flatMap(linksIn))];
+}
+
+function siteOf(link: string): string {
+  try {
+    return new URL(link).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return link;
+  }
 }
 
 function plainText(cell: ExcelJS.Cell): string {
@@ -59,6 +86,14 @@ function findHeaderRow(ws: ExcelJS.Worksheet): ExcelJS.Row {
 }
 
 export async function buildDraftCases(xlsxPath: string, sheet = 'Scored table'): Promise<DraftCase[]> {
+  return (await readDraftCases(xlsxPath, sheet)).drafts;
+}
+
+/** Builds the drafts and the link figures (occurrences, distinct links per row, distinct sites). */
+export async function readDraftCases(
+  xlsxPath: string,
+  sheet = 'Scored table',
+): Promise<{ drafts: DraftCase[]; stats: LinkStats }> {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.readFile(xlsxPath);
   const ws = wb.getWorksheet(sheet);
@@ -82,11 +117,14 @@ export async function buildDraftCases(xlsxPath: string, sheet = 'Scored table'):
   }
 
   const drafts: DraftCase[] = [];
+  let occurrences = 0;
   for (let r = header.number + 1; r <= ws.rowCount; r++) {
     const row = ws.getRow(r);
     const id = plainText(row.getCell(idCol));
     if (id === '') continue;
-    const evidence = [...new Set(evidenceCols.flatMap((col) => cellLinks(row.getCell(col))))];
+    const found = evidenceCols.flatMap((col) => cellLinks(row.getCell(col)));
+    occurrences += found.length;
+    const evidence = [...new Set(found)];
     drafts.push({
       id,
       idea: plainText(row.getCell(ideaCol)),
@@ -96,7 +134,9 @@ export async function buildDraftCases(xlsxPath: string, sheet = 'Scored table'):
       evidence,
     });
   }
-  return drafts;
+  const kept = drafts.flatMap((d) => d.evidence);
+  const stats = { occurrences, distinctPerRow: kept.length, sites: new Set(kept.map(siteOf)).size };
+  return { drafts, stats };
 }
 
 async function main(): Promise<void> {
@@ -110,11 +150,10 @@ async function main(): Promise<void> {
     console.error('Usage: npx tsx benchmark/build-cases.ts <xlsx> --out benchmark/drafts.jsonl');
     process.exit(2);
   }
-  const drafts = await buildDraftCases(resolve(xlsx));
+  const { drafts, stats } = await readDraftCases(resolve(xlsx));
   writeDrafts(resolve(values.out), drafts);
-  const links = drafts.reduce((n, d) => n + d.evidence.length, 0);
-  console.log(`${drafts.length} drafts written to ${values.out}; ${links} evidence links found.`);
-  const report = linkCountReport(links);
+  console.log(`${drafts.length} drafts written to ${values.out}.`);
+  const report = linkCountReport(stats);
   if (report.ok) {
     console.warn(report.message);
   } else {
