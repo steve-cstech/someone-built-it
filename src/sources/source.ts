@@ -3,7 +3,11 @@ import type { Country, Query, SearchHit, SourceId } from '../types.js';
 export interface SourceResult {
   /** De-duplicated across queries; the first query that found a page keeps the credit. */
   hits: SearchHit[];
-  /** Provider calls actually made, for the cost figure (a failed call may still be billed). */
+  /**
+   * Provider calls actually made (a failed call may still be billed). Not every source is billed:
+   * only the web source's calls are priced (search provider `usdPerCall`); App Store calls are free,
+   * so a cost figure must not sum this over every source.
+   */
   calls: number;
   /** One entry per query that was run, in order, with the hits that query returned before de-duplication. */
   perQuery: Array<{ query: string; hits: SearchHit[]; error?: string }>;
