@@ -84,8 +84,9 @@ export function addRefused(unchecked: Unchecked[], name: string, url: string, re
  * different pages. Hits that are not public http(s) hosts (localhost, *.local, *.internal, IP literals, other
  * schemes) are dropped, trailed and, when `unchecked` is given, added to it with the reason (the report lists them
  * under "What I could not check"). With `options.perPage` every distinct page (by `normaliseUrl`) is its own candidate
- * and keeps the address the search gave. Order: (1) App Store, (2) web hits on a product-like page, (3) other web hits on a
- * product's own domain, (4) shared-host hits; first-seen order within a group.
+ * and keeps the address the search gave. Order: App Store candidates alternate with web candidates on a product's own
+ * domain (product-like pages first, then the others), so App Store hits cannot use up the page cap before any web-only
+ * product is opened (found on the first real run, 11 Dec 2026); shared-host hits come last. First-seen order within a group.
  */
 export function toCandidates(
   hits: SearchHit[],
@@ -127,7 +128,25 @@ export function toCandidates(
     return { candidate, rank: rank(key, url), order };
   });
 
-  return ranked.sort((a, b) => a.rank - b.rank || a.order - b.order).map((r) => r.candidate);
+  ranked.sort((a, b) => a.rank - b.rank || a.order - b.order);
+  const store = ranked.filter((r) => r.rank === 1).map((r) => r.candidate);
+  const webSites = ranked.filter((r) => r.rank === 2 || r.rank === 3).map((r) => r.candidate);
+  const shared = ranked.filter((r) => r.rank === 4).map((r) => r.candidate);
+  const alternated: Candidate[] = [];
+  for (let i = 0; i < Math.max(store.length, webSites.length); i++) {
+    if (i < store.length) alternated.push(store[i] as Candidate);
+    if (i < webSites.length) alternated.push(webSites[i] as Candidate);
+  }
+  return [...alternated, ...shared];
+}
+
+/**
+ * Whether products named on this page should become candidates. Not on an App Store or Google Play page: the links
+ * there are the store suggesting other apps, mostly unrelated (the first real run found 412 that way).
+ */
+export function discoveryAllowed(pageUrl: string): boolean {
+  const ids = storeIds(pageUrl);
+  return !ids.appStoreId && !ids.playId;
 }
 
 export interface OpenOptions {

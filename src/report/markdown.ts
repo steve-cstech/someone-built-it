@@ -1,5 +1,5 @@
 import { normaliseDomain } from '../match.js';
-import type { Earning, Report, Rival } from '../types.js';
+import type { Earning, Report, Rival, Unchecked } from '../types.js';
 
 const NONE = 'none found in the sources checked';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -103,6 +103,28 @@ function partialTable(rivals: Rival[]): string[] {
 }
 
 /** `- <who>: <kind> revenue of <amount> (<verifier>, team of N) <link>`; the parenthesis holds only what the page gave. */
+/** When the earnings search did not run, the section says so and why, rather than "none found". */
+function earningsNotRun(r: Report): string | undefined {
+  const skipped = r.unchecked.find((u) => u.what === 'earnings search' && u.reason.startsWith('not run'));
+  return skipped ? `Not checked: the earnings search ${text(skipped.reason)}.` : undefined;
+}
+
+/** Candidates past the page cap beyond this many are summarised in one line; report.json keeps every entry. */
+const CAPPED_SHOWN = 10;
+const CAP_REASON = 'not opened: --max-pages cap reached';
+
+function uncheckedLines(unchecked: Unchecked[]): string[] {
+  const line = (x: Unchecked): string => `- ${text(x.what)}: ${text(x.reason)}`;
+  const capped = unchecked.filter((x) => x.reason === CAP_REASON);
+  const other = unchecked.filter((x) => x.reason !== CAP_REASON);
+  const more = capped.length - CAPPED_SHOWN;
+  return [
+    ...other.map(line),
+    ...capped.slice(0, CAPPED_SHOWN).map(line),
+    ...(more > 0 ? [`- ${more} more candidates were not opened: --max-pages cap reached (all are listed in report.json)`] : []),
+  ];
+}
+
 function earningLine(e: Earning): string {
   const notes = [e.kind === 'verified' ? text(e.verifier) : '', e.teamSize === undefined ? '' : `team of ${e.teamSize}`].filter(Boolean);
   const figure = e.amount ? `revenue of ${text(e.amount)}` : 'revenue (figure not stated on the page)';
@@ -139,11 +161,11 @@ export function renderMarkdown(r: Report): string {
     '',
     '## Does anyone small earn from this?',
     '',
-    ...(r.earnings.length ? r.earnings.map(earningLine) : [NONE]),
+    ...(r.earnings.length ? r.earnings.map(earningLine) : [earningsNotRun(r) ?? NONE]),
     '',
     '## What I could not check',
     '',
-    ...r.unchecked.map((x) => `- ${text(x.what)}: ${text(x.reason)}`),
+    ...uncheckedLines(r.unchecked),
     ...(r.cappedAt === undefined
       ? []
       : [`- Candidates beyond the page cap: the run stopped at the --max-pages cap (${r.cappedAt}), so later candidates were not opened`]),

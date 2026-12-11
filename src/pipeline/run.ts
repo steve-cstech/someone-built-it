@@ -29,7 +29,7 @@ import { findEarnings } from './earnings.js';
 import { EXTRACT_FAILED, extractForRival } from './extract.js';
 import { decideVerdict } from './verdict.js';
 import { hostRefusal } from '../sources/netguard.js';
-import { addRefused, openCandidates, OPEN_CONCURRENCY, toCandidates } from './open.js';
+import { addRefused, discoveryAllowed, openCandidates, OPEN_CONCURRENCY, toCandidates } from './open.js';
 import { broadenQueries, earningsQueries, writeQueries } from './queries.js';
 import { searchAll } from './search.js';
 import { understand } from './understand.js';
@@ -270,6 +270,12 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
   const discovered: Candidate[] = [];
   for (const r of firstResults) {
     if (!('classification' in r)) continue;
+    if (!discoveryAllowed(r.page.finalUrl)) {
+      if (r.classification.namedProducts.length > 0) {
+        trail.decision('discover', r.page.finalUrl, { outcome: 'skipped', reason: 'store page: its links are store suggestions' });
+      }
+      continue;
+    }
     const found: string[] = [];
     for (const named of r.classification.namedProducts) {
       // A page can name any address. Only public web hosts are opened.

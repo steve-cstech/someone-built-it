@@ -115,7 +115,7 @@ describe('toCandidates', () => {
     expect(candidates.every((c) => c.key.startsWith('url:'))).toBe(true);
   });
 
-  it('orders: App Store, product-like web, other web, shared-host; first-seen within each group', () => {
+  it('orders: App Store alternating with web (product-like first), then shared-host; first-seen within each group', () => {
     const candidates = toCandidates([
       hit('https://www.reddit.com/r/x/comments/1/thread'),
       hit('https://blogger.example/best-tools-for-x'),
@@ -128,8 +128,8 @@ describe('toCandidates', () => {
     ]);
     expect(candidates.map((c) => c.key)).toEqual([
       'appstore:333',
-      'appstore:444',
       'domain:product-one.example',
+      'appstore:444',
       'domain:product-two.example',
       'domain:blogger.example',
       'domain:another-post.example',
