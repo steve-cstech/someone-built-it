@@ -8,6 +8,7 @@ export const SHARED_HOSTS: ReadonlySet<string> = new Set([
   'medium.com',
   'substack.com',
   'producthunt.com',
+  'trustmrr.com', // revenue-verification listings: one page per product, the domain is not the product
   'youtube.com',
   'x.com',
   'twitter.com',

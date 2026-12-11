@@ -119,6 +119,13 @@ describe('rivalKey', () => {
     expect(rivalKey({ url: 'http://www.wealthr.co.uk/pricing', name: 'WealthR' })).toBe('domain:wealthr.co.uk');
     expect(rivalKey({ name: 'Gather & Group' })).toBe('name:gathergroup');
   });
+  it('gives two TrustMRR listings two different url keys, so they never merge', () => {
+    const a = { url: 'https://trustmrr.com/startup/alpha', name: 'Alpha' };
+    const b = { url: 'https://www.trustmrr.com/startup/beta', name: 'Beta' };
+    expect(rivalKey(a).startsWith('url:')).toBe(true);
+    expect(rivalKey(a)).not.toBe(rivalKey(b));
+    expect(sameRival(a, b)).toBe(false);
+  });
   it('treats substack and medium subdomains as shared hosts', () => {
     expect(rivalKey({ url: 'https://foo.substack.com/p/x', name: 'F' }).startsWith('url:')).toBe(true);
     expect(rivalKey({ url: 'https://foo.medium.com/x', name: 'F' }).startsWith('url:')).toBe(true);
