@@ -9,7 +9,7 @@ export const DEFAULT_SEED = 20261210;
 export const DEVELOPMENT_SIZE = 50;
 
 /** Mulberry32: a small seeded generator, so the split is the same on every machine. */
-function mulberry32(seed: number): () => number {
+export function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
