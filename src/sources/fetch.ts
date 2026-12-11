@@ -84,6 +84,47 @@ function collapse(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
+/** The parts of a parsed DOM node that `separateNumbersFromWords` reads. */
+interface DomNode {
+  type: string;
+  name?: string;
+  data?: string;
+  children?: DomNode[];
+}
+
+/** Superscripts and subscripts sit against their neighbours on purpose: "3<sup>rd</sup>", "H<sub>2</sub>O". */
+const RAISED_TAGS = new Set(['sup', 'sub']);
+
+/**
+ * Whether joining two neighbouring text pieces with nothing would glue a number to a word ("$0" + "forever") or a word
+ * to an amount ("or" + "$34.99"). A word must be two letters or more, so a unit such as "12" + "K" stays one count.
+ */
+function gluesNumberAndWord(left: string, right: string): boolean {
+  return (/\d$/u.test(left) && /^\p{L}{2}/u.test(right)) || (/\p{L}$/u.test(left) && /^[\p{Sc}\d]/u.test(right));
+}
+
+/**
+ * Pages often set a price and its period in neighbouring inline tags with no space, leaving the gap to CSS:
+ * `<span>$0</span><span class="ml-2">forever</span>`. Plain text then reads "$0forever". This puts a space at a tag
+ * boundary only where a number and a word would otherwise be glued, so a word split across tags ("Hive<b>Log</b>")
+ * and a number split across tags ("£4<span>.95</span>") stay whole.
+ */
+function separateNumbersFromWords(roots: DomNode[]): void {
+  let previous: { data: string; raised: boolean } | undefined;
+  const visit = (node: DomNode, raised: boolean): void => {
+    if (node.type === 'text') {
+      const data = node.data ?? '';
+      if (data === '') return;
+      if (previous && !previous.raised && !raised && gluesNumberAndWord(previous.data, data)) node.data = ` ${data}`;
+      previous = { data, raised };
+      return;
+    }
+    const inside = raised || RAISED_TAGS.has(node.name ?? '');
+    for (const child of node.children ?? []) visit(child, inside);
+  };
+  for (const root of roots) visit(root, false);
+}
+
 export function parseHtml(html: string, finalUrl: string): { title: string; text: string; links: string[] } {
   const $ = load(html);
   const title = collapse($('title').first().text());
@@ -111,6 +152,7 @@ export function parseHtml(html: string, finalUrl: string): { title: string; text
   });
 
   $('script, style, noscript, template, head').remove();
+  separateNumbersFromWords(($('body').length ? $('body').get() : $.root().get()) as unknown as DomNode[]);
   // text() joins neighbouring blocks with nothing, which would glue "a</p><p>b" into "ab".
   $(BLOCK_TAGS).each((_, el) => {
     $(el).before(' ').after(' ');
