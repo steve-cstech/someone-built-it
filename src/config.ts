@@ -14,6 +14,8 @@ export const USER_AGENT = `someone-built-it/${pkg.version} (+${pkg.homepage})`;
 export const CLASSIFY_PAGE_CHARS = 20_000;
 /** ...and at most this many of the page's links, which the model needs to name other products with an address. */
 export const CLASSIFY_MAX_LINKS = 200;
+/** Evidence shorter than this (after whitespace is collapsed) cannot be a sentence, so a lone word that happens to be on the page is not accepted. */
+export const CLASSIFY_MIN_EVIDENCE_CHARS = 20;
 
 export interface Config {
   anthropicKey: string;

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CLASSIFY_MAX_LINKS, CLASSIFY_PAGE_CHARS } from '../src/config.js';
 import { packagePath } from '../src/paths.js';
-import { classify } from '../src/pipeline/classify.js';
+import { classify, EVIDENCE_TOO_SHORT } from '../src/pipeline/classify.js';
 import { FakeModelProvider, type CompleteRequest, type ModelProvider } from '../src/providers/model.js';
 import { TrailWriter } from '../src/trail/writer.js';
 import type { Candidate, Idea, OpenedPage } from '../src/types.js';
@@ -139,6 +139,25 @@ describe('classify evidence check', () => {
     const bad = reply({ evidence: '   ' });
     const out = await classify(IDEA, 'gb', { candidate: candidate(), page: page() }, modelWith(bad, bad), trail);
     expect('unchecked' in out && out.unchecked.reason).toBe('classification evidence not found on page');
+  });
+
+  it('rejects a one-word substring of the page as evidence, retries, and uses the second reply', async () => {
+    const p = page({ text: 'Welcome to our site. Buy shoes.' });
+    const out = await classify(
+      IDEA,
+      'gb',
+      { candidate: candidate(), page: p },
+      modelWith(reply({ evidence: 'site' }), reply({ evidence: 'Welcome to our site.' })),
+      trail,
+    );
+    expect('classification' in out && out.classification.evidence).toBe('Welcome to our site.');
+  });
+
+  it('returns unchecked with the too-short reason when the evidence is a lone word on the page twice', async () => {
+    const p = page({ text: 'Welcome to our site. Buy shoes.' });
+    const bad = reply({ evidence: 'site' });
+    const out = await classify(IDEA, 'gb', { candidate: candidate(), page: p }, modelWith(bad, bad), trail);
+    expect('unchecked' in out && out.unchecked.reason).toBe(EVIDENCE_TOO_SHORT);
   });
 
   it('returns unchecked with a schema reason when the reply has the wrong shape twice', async () => {
@@ -318,7 +337,7 @@ describe('classify trail', () => {
 
   it('records the label and evidence for a classified page, and the reason for a dropped one', async () => {
     await classify(IDEA, 'gb', { candidate: candidate(), page: page() }, modelWith(reply()), trail);
-    const bad = reply({ evidence: 'Not on the page.' });
+    const bad = reply({ evidence: 'A sentence that is not on the page.' });
     await classify(IDEA, 'gb', { candidate: candidate({ url: 'https://other.example/' }), page: page() }, modelWith(bad, bad), trail);
     const [ok, dropped] = lines();
     expect(ok).toMatchObject({ step: 'classify', subject: 'https://hivelog.example/', data: { label: 'direct', evidence: SENTENCE } });
