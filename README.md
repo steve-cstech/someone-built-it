@@ -89,7 +89,7 @@ flowchart LR
 
 ## Engineering notes
 
-- **1,105 tests** run offline on every push (lint, type-check, tests and build in [CI](.github/workflows/ci.yml)). Pipeline tests replay saved search results and pages, so the suite costs nothing to run.
+- **1,105 tests** run offline on every push (lint, type-check, a check that the classify prompt is finished, tests and build in [CI](.github/workflows/ci.yml)). Pipeline tests replay saved search results and pages, so the suite costs nothing to run.
 - **SSRF protection.** The tool fetches addresses it didn't choose: search results, links and redirects. A guarded undici `Agent` checks every resolved IP at connection time, which also defeats DNS rebinding. It refuses private, loopback, link-local and metadata ranges, including IPv6 and IPv4-mapped forms, and checks every redirect hop ([`src/sources/netguard.ts`](src/sources/netguard.ts)).
 - **Hostile page text.** Text taken from pages is escaped before it reaches the report: markdown, HTML, auto-link triggers, terminal escape sequences and bidi overrides. A page can't plant a link, a script or a terminal command in the report. Pandoc tests confirm the report contains no link other than the pages the run opened.
 - **Optional headless browser** for pages that load empty. Chromium runs behind a proxy that can't resolve and a host-resolver rule that blocks everything, so every request goes through the same guard.
