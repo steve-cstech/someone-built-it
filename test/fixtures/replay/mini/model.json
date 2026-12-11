@@ -23,12 +23,12 @@
       "namedProducts": []
     }
   ],
-  "classify:https://plotpal.example/pricing": [
+  "classify:https://clubgrow.example/pricing": [
     {
       "sameJob": true,
       "sameAudience": false,
       "liveInCountry": true,
-      "evidence": "PlotPal helps school garden clubs swap plants and seedlings between classes.",
+      "evidence": "ClubGrow helps school garden clubs swap plants and seedlings between classes.",
       "namedProducts": []
     }
   ],

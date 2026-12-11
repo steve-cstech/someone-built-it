@@ -25,16 +25,37 @@ export interface ModelProvider {
   complete<T>(req: CompleteRequest<T>): Promise<{ value: T; usage: ModelUsage }>;
 }
 
-/** Thrown after the one retry also fails the schema (or the validate rule). */
+/**
+ * Thrown after the one retry also fails the schema (or the validate rule).
+ * `usage` is what the failed attempts cost, when the provider knows it: a failed call is still paid for.
+ */
 export class SchemaError extends Error {
   attempts: number;
   label: string;
+  usage?: ModelUsage;
   constructor(label: string, attempts: number, detail: string) {
     super(`Model reply for "${label}" failed the schema after ${attempts} attempts: ${detail}`);
     this.name = 'SchemaError';
     this.label = label;
     this.attempts = attempts;
   }
+}
+
+/**
+ * Records on a thrown error what the calls before it cost, so a caller that meters spend can still count them.
+ * Returns the same error.
+ */
+export function attachUsage<E>(err: E, usage: ModelUsage): E {
+  if (err instanceof Error) (err as Error & { usage?: ModelUsage }).usage = usage;
+  return err;
+}
+
+/** The spend `attachUsage` recorded on an error, if any. */
+export function usageOf(err: unknown): ModelUsage | undefined {
+  const usage = err instanceof Error ? (err as Error & { usage?: unknown }).usage : undefined;
+  if (typeof usage !== 'object' || usage === null) return undefined;
+  const usd = (usage as { usd?: unknown }).usd;
+  return typeof usd === 'number' && Number.isFinite(usd) ? (usage as ModelUsage) : undefined;
 }
 
 export function requestKey(label: string, system: string, user: string): string {

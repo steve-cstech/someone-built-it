@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { loadConfig } from '../src/config.js';
 import { DEFAULT_MODEL, PRICES, createAnthropicProvider } from '../src/providers/anthropic.js';
-import { SchemaError } from '../src/providers/model.js';
+import { SchemaError, usageOf } from '../src/providers/model.js';
 
 const schema = z.object({ answer: z.string() });
 
@@ -70,6 +70,31 @@ describe('createAnthropicProvider', () => {
     expect(err).toBeInstanceOf(SchemaError);
     expect((err as SchemaError).attempts).toBe(2);
     expect((err as SchemaError).label).toBe('lbl');
+  });
+
+  it('puts what the failed attempts cost on the SchemaError, so the caller can still count it', async () => {
+    const { provider } = setup([reply('{"wrong":1}', 1_000_000, 100_000), reply('{"wrong":2}', 1_000_000, 100_000)]);
+    const err = await provider.complete({ system: 's', user: 'u', schema, label: 't' }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SchemaError);
+    expect(usageOf(err)).toEqual({
+      inputTokens: 2_000_000,
+      outputTokens: 200_000,
+      usd: 2 * PRICES.inputPerMTok + 0.2 * PRICES.outputPerMTok,
+    });
+  });
+
+  it('puts the cost of the first call on a network error thrown by the second', async () => {
+    const boom = new Error('socket hang up');
+    const replies: unknown[] = [reply('{"wrong":1}', 1_000_000, 0), boom];
+    const create = vi.fn(async () => {
+      const next = replies.shift();
+      if (next instanceof Error) throw next;
+      return next;
+    });
+    const provider = createAnthropicProvider(loadConfig({ ANTHROPIC_API_KEY: 'test-key-not-real' }), { messages: { create } } as never);
+    const err = await provider.complete({ system: 's', user: 'u', schema, label: 't' }).catch((e: unknown) => e);
+    expect(err).toBe(boom);
+    expect(usageOf(err)?.usd).toBeCloseTo(PRICES.inputPerMTok, 10);
   });
 
   it('treats a reply with no text (a refusal) as a schema failure', async () => {

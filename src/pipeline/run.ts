@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { mapLimit } from '../limit.js';
 import { rivalKey, storeIds } from '../match.js';
-import type { CompleteRequest, ModelProvider, ModelUsage } from '../providers/model.js';
+import { redactSecrets } from '../redact.js';
+import { usageOf, type CompleteRequest, type ModelProvider, type ModelUsage } from '../providers/model.js';
 import type { SearchProvider } from '../providers/search.js';
 import { renderJson } from '../report/json.js';
 import { renderMarkdown } from '../report/markdown.js';
@@ -86,12 +87,30 @@ function metered(model: ModelProvider): { provider: ModelProvider; usd: () => nu
     name: model.name,
     model: model.model,
     async complete<T>(req: CompleteRequest<T>): Promise<{ value: T; usage: ModelUsage }> {
-      const out = await model.complete(req);
-      total += out.usage.usd;
-      return out;
+      try {
+        const out = await model.complete(req);
+        total += out.usage.usd;
+        return out;
+      } catch (err) {
+        // A call that fails after paid attempts (two bad replies) was still billed.
+        total += usageOf(err)?.usd ?? 0;
+        throw err;
+      }
     },
   };
   return { provider, usd: () => total };
+}
+
+/** A rejected key or a refused permission: every later call would fail the same way, so the run stops. */
+function isFatalModelError(err: unknown): boolean {
+  const status = typeof err === 'object' && err !== null ? (err as { status?: unknown }).status : undefined;
+  return status === 401 || status === 403;
+}
+
+function failureReason(err: unknown, secrets: string[]): string {
+  const message = err instanceof Error ? err.message : String(err);
+  const clean = redactSecrets(message, secrets).replace(/\s+/g, ' ').trim().slice(0, 200);
+  return `model call failed: ${clean || 'unknown error'}`;
 }
 
 /**
@@ -122,12 +141,48 @@ export async function runPipeline(opts: RunOptions): Promise<RunResult> {
   const opened: { candidate: Candidate; page: OpenedPage }[] = [];
   const rivals: Rival[] = [];
 
+  // The same product can be reached by two addresses (a redirect, an alias). One row per product: the first wins.
+  const rivalKeys = new Set<string>();
+  let judged = 0;
+  let failed = 0;
+  let firstModelFailure: unknown;
+
   const judge = async (batch: { candidate: Candidate; page: OpenedPage }[]): Promise<ClassifyResult[]> => {
-    const results = await mapLimit(batch, (item) => classify(idea, opts.country, item, model, trail), { concurrency });
+    const results = await mapLimit(
+      batch,
+      async (item): Promise<ClassifyResult> => {
+        try {
+          return await classify(idea, opts.country, item, model, trail);
+        } catch (err) {
+          // One failed call (a network blip, a 429 or 5xx that outlived the SDK's retries) must not throw away
+          // every call already paid for. A rejected key is different: it would fail the rest the same way.
+          if (isFatalModelError(err)) throw err;
+          failed += 1;
+          firstModelFailure ??= err;
+          const reason = failureReason(err, opts.secrets);
+          trail.decision('classify', item.candidate.url, { key: item.candidate.key, outcome: 'unchecked', reason });
+          return { candidate: item.candidate, unchecked: { what: `${item.candidate.name} (${item.candidate.url})`, reason } };
+        }
+      },
+      { concurrency },
+    );
+    judged += results.length;
     for (const r of results) {
-      if ('unchecked' in r) unchecked.push(r.unchecked);
-      else if (r.classification.label !== 'not-relevant') rivals.push(toRival(r.candidate, r.page, r.classification));
+      if ('unchecked' in r) {
+        unchecked.push(r.unchecked);
+        continue;
+      }
+      if (r.classification.label === 'not-relevant') continue;
+      const key = rivalKey({ url: r.page.finalUrl, name: r.candidate.name });
+      if (rivalKeys.has(key)) {
+        trail.decision('dedupe', r.page.finalUrl, { key, candidate: r.candidate.key });
+        continue;
+      }
+      rivalKeys.add(key);
+      rivals.push(toRival(r.candidate, r.page, r.classification));
     }
+    // Every classify call so far failed: the provider is down, and an empty report would read as "no rivals".
+    if (failed > 0 && failed === judged) throw firstModelFailure;
     return results;
   };
 
@@ -141,6 +196,8 @@ export async function runPipeline(opts: RunOptions): Promise<RunResult> {
   // Page discovery: products a page names (a comparison or "alternatives" page) become candidates, once,
   // within the same cap. No discovery from the pages found this way.
   const known = new Set(candidates.map((c) => c.key));
+  // A product already opened under another address (a redirect) is not opened a second time.
+  for (const { candidate, page } of opened) known.add(rivalKey({ url: page.finalUrl, name: candidate.name }));
   const discovered: Candidate[] = [];
   for (const r of firstResults) {
     if (!('classification' in r)) continue;

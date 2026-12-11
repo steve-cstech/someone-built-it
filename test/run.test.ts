@@ -3,9 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { normaliseUrl } from '../src/match.js';
+import { attachUsage, SchemaError, type CompleteRequest, type ModelProvider, type ModelUsage } from '../src/providers/model.js';
+import { FakeSearchProvider } from '../src/providers/search.js';
+import { createWebSource } from '../src/sources/web.js';
 import { defaultMaxPages, runPipeline, toRival, type RunOptions } from '../src/pipeline/run.js';
 import { ReportSchema } from '../src/report/schema.js';
-import type { Candidate, Classification, OpenedPage } from '../src/types.js';
+import type { Candidate, Classification, OpenedPage, SearchHit } from '../src/types.js';
 import { loadReplay } from './helpers/replay.js';
 
 const IDEA = 'A web app where allotment holders swap spare seedlings with neighbours';
@@ -50,7 +53,7 @@ describe('runPipeline on the mini fixture', () => {
     for (const r of rivals) expect(fixtureUrls.has(normaliseUrl(r.url))).toBe(true);
 
     expect(report.direct.map((r) => r.name).sort()).toEqual(['SeedSwap', 'SwapAShoot']);
-    expect(report.partial.map((r) => r.name)).toEqual(['PlotPal']);
+    expect(report.partial.map((r) => r.name)).toEqual(['ClubGrow']);
     expect(report.pagesOpened).toBe(replay.pages.length);
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(() => ReportSchema.parse(report)).not.toThrow();
@@ -166,6 +169,177 @@ describe('runPipeline on the mini fixture', () => {
     expect(report.sourcesUnavailable).toEqual(['appstore: boom 503']);
     expect(report.unchecked.some((u) => u.what === 'appstore: boom 503')).toBe(true);
     expect(report.direct).toHaveLength(2);
+  });
+});
+
+// A small world built in the test, for cases the mini fixture does not cover.
+const WORLD_QUERY = 'seedling swap app';
+function worldPage(url: string, finalUrl: string, text: string, links: string[] = []): OpenedPage {
+  return { url, finalUrl, status: 200, title: text.slice(0, 20), text, links, fetchedAt: '2026-12-11T10:00:00.000Z', fromCache: false, empty: false };
+}
+function worldHit(url: string, title: string): SearchHit {
+  return { title, url, snippet: title, source: 'web', query: WORLD_QUERY };
+}
+
+interface World {
+  hits: SearchHit[];
+  /** Pages by address as asked for. */
+  pages: Record<string, OpenedPage>;
+  /** Classify reply per address opened (the final address). */
+  classify: (finalUrl: string) => unknown;
+  /** Called for each classify request before it is answered; may throw. */
+  onClassify?: (finalUrl: string) => ModelUsage | undefined;
+  usdPerModelCall?: number;
+}
+
+function buildWorld(world: World): { opts: RunOptions; fetched: string[] } {
+  const mini = loadReplay('mini');
+  const searchProvider = {
+    name: 'fake',
+    usdPerCall: 0,
+    ...(() => {
+      const fake = new FakeSearchProvider(new Map([[WORLD_QUERY, world.hits]]));
+      return { search: fake.search.bind(fake) };
+    })(),
+  };
+  const fetched: string[] = [];
+  const usd = world.usdPerModelCall ?? 0;
+  const model: ModelProvider = {
+    name: 'fake',
+    model: 'fake-model',
+    async complete<T>(req: CompleteRequest<T>): Promise<{ value: T; usage: ModelUsage }> {
+      if (req.label !== 'classify') {
+        const out = await mini.model.complete(req);
+        return { value: out.value, usage: { inputTokens: 1, outputTokens: 1, usd } };
+      }
+      const finalUrl = /^Address opened: (.+)$/m.exec(req.user)?.[1] ?? '';
+      world.onClassify?.(finalUrl);
+      return { value: req.schema.parse(world.classify(finalUrl)), usage: { inputTokens: 1, outputTokens: 1, usd } };
+    },
+  };
+  const opts: RunOptions = {
+    idea: IDEA,
+    country: 'gb',
+    depth: 'quick',
+    model,
+    searchProvider,
+    sources: [createWebSource(searchProvider)],
+    fetch: async (url) => {
+      fetched.push(url);
+      const page = world.pages[url];
+      if (page) return { ...page };
+      return { url, finalUrl: url, status: 404, title: '', text: '', links: [], fetchedAt: '2026-12-11T10:00:00.000Z', fromCache: false, empty: true };
+    },
+    runsDir,
+    secrets: [],
+    thresholds: THRESHOLDS,
+  };
+  return { opts, fetched };
+}
+
+const BED_TEXT = 'BedSwap lets allotment holders swap spare seedlings with neighbours. Sign up free.';
+const directReply = (evidence: string) => ({ sameJob: true, sameAudience: true, liveInCountry: true, evidence, namedProducts: [] });
+
+describe('runPipeline with a product reached by more than one address', () => {
+  it('lists one rival when two search hits redirect to the same final address', async () => {
+    const final = 'https://bedswap.example/';
+    const { opts } = buildWorld({
+      hits: [worldHit('https://getbedswap.example/', 'BedSwap'), worldHit('https://bedswap.example/', 'BedSwap app')],
+      pages: {
+        'https://getbedswap.example/': worldPage('https://getbedswap.example/', final, BED_TEXT),
+        'https://bedswap.example/': worldPage('https://bedswap.example/', final, BED_TEXT),
+      },
+      classify: () => directReply(BED_TEXT),
+    });
+    const { report } = await runPipeline(opts);
+    expect(report.direct).toHaveLength(1);
+    expect(report.direct[0]?.url).toBe(final);
+    expect(report.pagesOpened).toBe(2);
+  });
+
+  it('does not open again a product that a page names under an address already opened by redirect', async () => {
+    const final = 'https://bedswap.example/';
+    const compareText = 'Seedling swap sites compared. BedSwap is the best known of them.';
+    const compare = worldPage('https://notes.example/compare', 'https://notes.example/compare', compareText, [final]);
+    const { opts, fetched } = buildWorld({
+      hits: [worldHit('https://getbedswap.example/', 'BedSwap'), worldHit('https://notes.example/compare', 'Compared')],
+      pages: {
+        'https://getbedswap.example/': worldPage('https://getbedswap.example/', final, BED_TEXT),
+        'https://notes.example/compare': compare,
+        [final]: worldPage(final, final, BED_TEXT),
+      },
+      classify: (u) =>
+        u === final
+          ? directReply(BED_TEXT)
+          : { sameJob: false, sameAudience: false, liveInCountry: true, evidence: compareText, namedProducts: [{ name: 'BedSwap', url: final }] },
+    });
+    const { report } = await runPipeline(opts);
+    expect(fetched).toEqual(['https://getbedswap.example/', 'https://notes.example/compare']);
+    expect(report.direct).toHaveLength(1);
+  });
+});
+
+describe('runPipeline when a model call fails', () => {
+  const pages = {
+    'https://one.example/': worldPage('https://one.example/', 'https://one.example/', 'One swaps seedlings for allotment holders.'),
+    'https://two.example/': worldPage('https://two.example/', 'https://two.example/', 'Two swaps seedlings for allotment holders.'),
+    'https://three.example/': worldPage('https://three.example/', 'https://three.example/', 'Three swaps seedlings for allotment holders.'),
+  };
+  const hits = [worldHit('https://one.example/', 'One'), worldHit('https://two.example/', 'Two'), worldHit('https://three.example/', 'Three')];
+  const answer = (u: string): unknown => directReply(`${u.includes('one') ? 'One' : u.includes('two') ? 'Two' : 'Three'} swaps seedlings for allotment holders.`);
+
+  it('counts the spend of calls that failed the schema twice', async () => {
+    const { opts } = buildWorld({
+      hits,
+      pages,
+      usdPerModelCall: 0.01,
+      classify: answer,
+      onClassify: (u) => {
+        if (u.includes('two')) throw attachUsage(new SchemaError('classify', 2, 'evidence not found'), { inputTokens: 9, outputTokens: 9, usd: 0.04 });
+        return undefined;
+      },
+    });
+    const { cost, report } = await runPipeline(opts);
+    expect(report.unchecked.some((u) => u.what.includes('Two'))).toBe(true);
+    // understand + queries + 2 good classify calls at 0.01, plus the 0.04 the failed call cost.
+    expect(cost.modelUsd).toBeCloseTo(4 * 0.01 + 0.04, 10);
+  });
+
+  it('stops the run on a rejected key instead of listing every product as not checked', async () => {
+    const err = Object.assign(new Error('401 invalid x-api-key'), { status: 401 });
+    const { opts } = buildWorld({ hits, pages, classify: answer, onClassify: () => { throw attachUsage(err, { inputTokens: 1, outputTokens: 1, usd: 0.5 }); } });
+    await expect(runPipeline(opts)).rejects.toThrow('401 invalid x-api-key');
+  });
+
+  it('keeps the report when one call fails for a passing reason, and lists the product as not checked', async () => {
+    const key = 'sk-canary-key-98765';
+    const { opts } = buildWorld({
+      hits,
+      pages,
+      classify: answer,
+      onClassify: (u) => {
+        if (u.includes('two')) throw Object.assign(new Error(`503 overloaded for key ${key}`), { status: 503 });
+        return undefined;
+      },
+    });
+    const { report, runDir } = await runPipeline({ ...opts, secrets: [key] });
+    expect(report.direct.map((r) => r.name).sort()).toEqual(['One', 'Three']);
+    const lost = report.unchecked.find((u) => u.what.includes('Two'));
+    expect(lost?.reason).toBe('model call failed: 503 overloaded for key [REDACTED]');
+    expect(readFileSync(join(runDir, 'report.md'), 'utf8')).not.toContain(key);
+    expect(readFileSync(join(runDir, 'decisions.jsonl'), 'utf8')).not.toContain(key);
+  });
+
+  it('throws when every call fails, so a dead provider is not reported as an empty result', async () => {
+    const { opts } = buildWorld({
+      hits,
+      pages,
+      classify: answer,
+      onClassify: () => {
+        throw Object.assign(new Error('503 overloaded'), { status: 503 });
+      },
+    });
+    await expect(runPipeline(opts)).rejects.toThrow('503 overloaded');
   });
 });
 
