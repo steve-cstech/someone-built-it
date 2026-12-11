@@ -1,6 +1,7 @@
 import { load } from 'cheerio';
 import type { OpenedPage } from '../types.js';
 import type { PageCache } from './cache.js';
+import { fetchRefusal, guardedFetch, isRefusal, REFUSAL_REASON } from './netguard.js';
 import { createRobotsCache, isAllowed, ROBOTS_TIMEOUT_MS, type RobotsCache } from './robots.js';
 
 export interface FetchOptions {
@@ -24,6 +25,11 @@ const defaultRobotsCaches = new WeakMap<PageCache, RobotsCache>();
 
 function failedPage(url: string, finalUrl: string, status: number): OpenedPage {
   return { url, finalUrl, status, title: '', text: '', links: [], fetchedAt: new Date().toISOString(), fromCache: false, empty: true };
+}
+
+/** A page this tool refused to request: status 0, with the reason that goes under "What I could not check". */
+function refusedPage(url: string, finalUrl: string): OpenedPage {
+  return { ...failedPage(url, finalUrl, 0), reason: REFUSAL_REASON };
 }
 
 function isWebUrl(url: string): boolean {
@@ -115,12 +121,21 @@ async function loadPage(url: string, opts: FetchOptions, fetchImpl: typeof fetch
   let response: Response | undefined;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     if (!isWebUrl(current)) return failedPage(url, current, 0);
+    // Every hop is checked before anything is sent (a literal private address, a local name). A name that resolves
+    // to a private address is refused later, at connection time, by the guarded fetch.
+    if (fetchRefusal(current)) return refusedPage(url, current);
     if (!(await isAllowed(current, opts.userAgent, fetchImpl, robotsCache, Math.min(opts.timeoutMs, ROBOTS_TIMEOUT_MS)))) return failedPage(url, current, -1);
-    const res = await fetchImpl(current, {
-      headers: { 'User-Agent': opts.userAgent, Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1' },
-      redirect: 'manual',
-      signal,
-    });
+    let res: Response;
+    try {
+      res = await fetchImpl(current, {
+        headers: { 'User-Agent': opts.userAgent, Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1' },
+        redirect: 'manual',
+        signal,
+      });
+    } catch (err) {
+      if (isRefusal(err)) return refusedPage(url, current);
+      throw err;
+    }
     const location = res.headers.get('location');
     if (res.status >= 300 && res.status < 400 && location) {
       discard(res);
@@ -160,14 +175,15 @@ async function loadPage(url: string, opts: FetchOptions, fetchImpl: typeof fetch
 
 /**
  * Opens one page. Never throws: every failure comes back as an OpenedPage with `empty: true` and a status
- * (HTTP status, 0 for a network error, timeout, redirect loop or bad address, -1 for a robots.txt disallow).
+ * (HTTP status, 0 for a network error, timeout, redirect loop, bad address or a refused private address (then `reason` says
+ * so), -1 for a robots.txt disallow).
  * Only 2xx answers are cached, so a transient failure or a robots block is tried again next time.
  */
 export async function fetchPage(url: string, opts: FetchOptions): Promise<OpenedPage> {
   const cached = opts.cache.get(url);
   if (cached) return cached;
 
-  const fetchImpl = opts.fetchImpl ?? fetch;
+  const fetchImpl = opts.fetchImpl ?? guardedFetch();
   let robotsCache = opts.robotsCache ?? defaultRobotsCaches.get(opts.cache);
   if (!robotsCache) {
     robotsCache = createRobotsCache();

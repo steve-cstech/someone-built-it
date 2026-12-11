@@ -279,6 +279,34 @@ describe('runPipeline with a product reached by more than one address', () => {
   });
 });
 
+describe('runPipeline with private addresses', () => {
+  it('never opens a search hit or a product named on a page when it is a private address, and trails the drop', async () => {
+    const compareText = 'Seedling swap sites compared. BedSwap is the best known of them.';
+    const compare = worldPage('https://notes.example/compare', 'https://notes.example/compare', compareText, ['http://10.0.0.5/app', 'http://[::1]/']);
+    const { opts, fetched } = buildWorld({
+      hits: [worldHit('https://notes.example/compare', 'Compared'), worldHit('http://169.254.169.254/latest/meta-data/', 'Metadata'), worldHit('http://localhost:8080/', 'Local')],
+      pages: { 'https://notes.example/compare': compare },
+      classify: () => ({
+        sameJob: false,
+        sameAudience: false,
+        liveInCountry: true,
+        evidence: compareText,
+        namedProducts: [
+          { name: 'Intranet', url: 'http://10.0.0.5/app' },
+          { name: 'Loop', url: 'http://[::1]/' },
+        ],
+      }),
+    });
+    const { runDir } = await runPipeline(opts);
+    expect(fetched).toEqual(['https://notes.example/compare']);
+    const decisions = readFileSync(join(runDir, 'decisions.jsonl'), 'utf8');
+    expect(decisions).toContain('"step":"candidates"');
+    expect(decisions).toContain('169.254.169.254');
+    expect(decisions).toContain('"step":"discover"');
+    expect(decisions).toContain('http://10.0.0.5/app');
+  });
+});
+
 describe('runPipeline when a model call fails', () => {
   const pages = {
     'https://one.example/': worldPage('https://one.example/', 'https://one.example/', 'One swaps seedlings for allotment holders.'),

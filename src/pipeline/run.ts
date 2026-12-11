@@ -22,6 +22,7 @@ import type {
   Unchecked,
 } from '../types.js';
 import { classify, type ClassifyResult } from './classify.js';
+import { hostRefusal } from '../sources/netguard.js';
 import { openCandidates, OPEN_CONCURRENCY, toCandidates } from './open.js';
 import { writeQueries } from './queries.js';
 import { searchAll } from './search.js';
@@ -134,7 +135,7 @@ export async function runPipeline(opts: RunOptions): Promise<RunResult> {
 
   say(`Searching (${queries.length} queries, ${opts.sources.length} sources)`);
   const searched = await searchAll(queries, opts.country, opts.sources, trail);
-  const candidates = toCandidates(searched.hits);
+  const candidates = toCandidates(searched.hits, trail);
   say(`Found ${candidates.length} candidate products`);
 
   const unchecked: Unchecked[] = [];
@@ -203,6 +204,12 @@ export async function runPipeline(opts: RunOptions): Promise<RunResult> {
     if (!('classification' in r)) continue;
     const found: string[] = [];
     for (const named of r.classification.namedProducts) {
+      // A page can name any address. Only public web hosts are opened.
+      const refusal = hostRefusal(named.url);
+      if (refusal) {
+        trail.decision('discover', named.url, { outcome: 'dropped', reason: refusal, foundOn: r.page.finalUrl });
+        continue;
+      }
       const key = rivalKey({ url: named.url, name: named.name });
       if (known.has(key)) continue;
       known.add(key);

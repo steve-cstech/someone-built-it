@@ -39,6 +39,8 @@ export interface OpenedPage {
   fetchedAt: string;
   fromCache: boolean;
   empty: boolean;
+  /** Why the page was not opened, when this tool refused to (a private address). Shown under "What I could not check". */
+  reason?: string;
 }
 // links: every <a href> on the page, resolved against finalUrl to an absolute address.
 // status: HTTP status, 0 for a network error or timeout, -1 for a robots.txt disallow (page not fetched).

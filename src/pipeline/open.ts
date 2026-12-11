@@ -1,5 +1,6 @@
 import { mapLimit } from '../limit.js';
 import { isTrackingParam, normaliseDomain, normaliseName, normaliseUrl, rivalKey, storeIds } from '../match.js';
+import { hostRefusal } from '../sources/netguard.js';
 import type { TrailWriter } from '../trail/writer.js';
 import type { Candidate, OpenedPage, SearchHit, Unchecked } from '../types.js';
 
@@ -74,12 +75,19 @@ function rank(key: string, chosenUrl: string): number {
 /**
  * One candidate per product. Hits are keyed with `rivalKey`, so `www.`, a trailing slash, `utm_*` and
  * http against https collapse (Review Focus 2) while a shared host (Reddit, YouTube, news) never merges
- * different pages. Order: (1) App Store, (2) web hits on a product-like page, (3) other web hits on a
+ * different pages. Hits that are not public http(s) hosts (localhost, *.local, *.internal, IP literals, other
+ * schemes) are dropped and trailed. Order: (1) App Store, (2) web hits on a product-like page, (3) other web hits on a
  * product's own domain, (4) shared-host hits; first-seen order within a group.
  */
-export function toCandidates(hits: SearchHit[]): Candidate[] {
+export function toCandidates(hits: SearchHit[], trail?: TrailWriter): Candidate[] {
   const groups = new Map<string, SearchHit[]>();
   for (const hit of hits) {
+    // Only public web hosts are candidates. The fetch step refuses private addresses again at connection time.
+    const refusal = hostRefusal(hit.url);
+    if (refusal) {
+      trail?.decision('candidates', hit.url, { key: hit.title, outcome: 'dropped', reason: refusal });
+      continue;
+    }
     const key = rivalKey({ url: hit.url, name: hit.title, appStoreId: hit.appStoreId });
     const group = groups.get(key);
     if (group) group.push(hit);
@@ -127,6 +135,7 @@ function describe(candidate: Candidate): string {
 }
 
 function failedReason(page: OpenedPage): string {
+  if (page.reason) return page.reason;
   return page.status === -1 ? 'not opened: robots.txt disallows it' : `page returned empty or failed to load (status ${page.status})`;
 }
 

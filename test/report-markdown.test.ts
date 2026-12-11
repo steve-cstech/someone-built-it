@@ -193,6 +193,104 @@ describe('renderMarkdown', () => {
   });
 });
 
+describe('renderMarkdown: untrusted text and links', () => {
+  const RAW_ANGLE = /(?<!\\)[<>]/;
+  const HTML = '<img src=x onerror=alert(1)> &lt;script&gt; <script>alert(1)</script>';
+
+  it('makes HTML metacharacters literal in the rival name, evidence and facts', () => {
+    const md = renderMarkdown(
+      report({
+        rivals: [
+          rival({ name: HTML, evidence: HTML, facts: { price: HTML, based: HTML } }),
+          rival({ name: HTML, url: 'https://p.example/', label: 'partial', evidence: HTML }),
+        ],
+      }),
+    );
+    expect(md).not.toMatch(RAW_ANGLE);
+    // A page can write "&lt;" itself; the ampersand is escaped so it is shown as typed and not decoded to "<".
+    expect(md).not.toMatch(/(^|[^\\])&lt;/);
+    expect(md).toContain('\\&lt;script\\&gt;');
+  });
+
+  it('makes HTML and markdown literal in the earning who, amount and verifier', () => {
+    const md = renderMarkdown(
+      report({
+        earnings: [{ who: HTML, amount: '<b>$9</b> [x](https://evil.example)', kind: 'verified', verifier: '<a href="https://evil.example">Stripe</a>', url: 'https://m.example/' }],
+      }),
+    );
+    expect(md).not.toContain('[x](https://evil.example)');
+    expect(md).not.toMatch(RAW_ANGLE);
+  });
+
+  it('makes HTML and markdown literal in unchecked what and reason', () => {
+    const r = report();
+    r.unchecked.push({ what: '<script>x</script> [a](https://evil.example)', reason: '<img src=x> *bold*' });
+    const md = renderMarkdown(r);
+    expect(md).not.toContain('[a](https://evil.example)');
+    expect(md).toContain('\\*bold\\*');
+    expect(md).not.toMatch(RAW_ANGLE);
+  });
+
+  it('makes HTML literal in the idea title and every understood field', () => {
+    const r = report();
+    r.idea = '<script>idea</script> [t](https://evil.example)';
+    r.understood = { raw: r.idea, job: '<b>job</b>', audience: '<i>aud</i>', where: '![w](https://evil.example/i.png)', platform: '<u>web</u>' };
+    const md = renderMarkdown(r);
+    for (const bad of ['[t](https://evil.example)', '![w](https://evil.example/i.png)']) expect(md).not.toContain(bad);
+    expect(md).not.toMatch(RAW_ANGLE);
+    expect(md.split('\n')[0]).toContain('\\<script\\>');
+  });
+
+  it('shows a non-ISO checkedOn as escaped text', () => {
+    const r = report();
+    r.checkedOn = '<b>today</b>';
+    expect(renderMarkdown(r)).not.toMatch(RAW_ANGLE);
+  });
+
+  it('escapes a backslash so it cannot cancel the escape that follows it', () => {
+    const md = renderMarkdown(report({ rivals: [rival({ name: 'a\\', evidence: 'ends with a backslash \\' })] }));
+    const row = md.split('\n').find((l) => l.startsWith('| a'));
+    expect(row).toContain('| a\\\\ |');
+  });
+
+  it.each([
+    'javascript:alert(1)',
+    'JaVaScRiPt:alert(1)',
+    ' javascript:alert(1)',
+    'java\tscript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'vbscript:msgbox(1)',
+    'file:///etc/passwd',
+    'ftp://example.com/x',
+    '//evil.example/x',
+    'not a url',
+  ])('never emits %j as a link target', (url) => {
+    const md = renderMarkdown(report({ rivals: [rival({ url })], earnings: [{ who: 'W', kind: 'self-reported', url }] }));
+    expect(md).not.toMatch(/\]\((?!https?:\/\/)/);
+    expect(md.toLowerCase()).not.toContain('](javascript');
+    expect(md.toLowerCase()).not.toContain('](data:');
+  });
+
+  it('renders a refused url as escaped plain text in place of the link', () => {
+    const md = renderMarkdown(report({ earnings: [{ who: 'W', kind: 'self-reported', url: 'javascript:alert(1)' }] }));
+    const line = md.split('\n').find((l) => l.startsWith('- W'));
+    expect(line).toBeDefined();
+    expect(line).not.toContain('](');
+    expect(line).toContain('page');
+  });
+
+  it('escapes the label of a link, so a hostile host name cannot break out of it', () => {
+    const md = renderMarkdown(report({ rivals: [rival({ url: 'https://a.example/x' })] }));
+    expect(md).toContain('[a.example](https://a.example/x)');
+  });
+
+  it('still links ordinary http and https addresses', () => {
+    const md = renderMarkdown(report({ rivals: [rival({ url: 'http://claybook.example/pricing' })], earnings: [{ who: 'W', kind: 'self-reported', url: 'HTTPS://m.example/s' }] }));
+    expect(md).toContain('(http://claybook.example/pricing)');
+    expect(md).toMatch(/\]\(https:\/\/m\.example\/s\)/);
+  });
+});
+
 describe('renderJson', () => {
   it('round-trips through ReportSchema', () => {
     const r = report({ cappedAt: 40 });

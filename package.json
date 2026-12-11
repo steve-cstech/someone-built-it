@@ -42,6 +42,7 @@
     "commander": "^15.1.0",
     "exceljs": "^4.4.0",
     "robots-parser": "^3.1.2",
+    "undici": "^7.30.5",
     "zod": "^4.6.7"
   }
 }

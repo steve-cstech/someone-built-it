@@ -16,11 +16,13 @@ function oneLine(text: string): string {
 }
 
 /**
- * Free text from a page or the model, as one line with markdown syntax made literal.
- * Without this a page could smuggle a clickable link, emphasis or raw HTML into the report.
+ * Free text from a page or the model, as one line with markdown syntax and HTML made literal.
+ * Without this a page could smuggle a clickable link, emphasis or raw HTML into the report. The backslash is escaped
+ * so it cannot cancel the escape after it, `<` `>` so no tag survives, and `&` so a typed "&lt;" is shown as typed
+ * and not decoded into "<" by the viewer.
  */
 function text(value: string | undefined): string {
-  return oneLine(value ?? '').replace(/[\\[\]<>`*_|]/g, '\\$&');
+  return oneLine(value ?? '').replace(/[\\[\]<>&`*_|~]/g, '\\$&');
 }
 
 /** One table cell: a single line with markdown and pipes escaped. */
@@ -28,17 +30,29 @@ function cell(value: string | undefined): string {
   return text(value);
 }
 
-function link(text: string, url: string): string {
-  const label = oneLine(text).replace(/[[\]]/g, '\\$&');
-  const href = url
-    .trim()
+/** The address as a markdown link target, or undefined unless it is a plain http or https address. */
+function safeHref(url: string): string | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
+  return parsed.href
     .replace(/\s/g, '%20')
+    .replace(/\\/g, '%5C')
     .replace(/\(/g, '%28')
     .replace(/\)/g, '%29')
     .replace(/\|/g, '%7C')
     .replace(/</g, '%3C')
     .replace(/>/g, '%3E');
-  return `[${label}](${href})`;
+}
+
+/** A link for an http or https address; anything else (javascript:, data:, a relative or unparseable address) is the escaped label alone. */
+function link(label: string, url: string): string {
+  const href = safeHref(url);
+  return href === undefined ? text(label) : `[${text(label)}](${href})`;
 }
 
 function pageLink(url: string): string {
@@ -91,7 +105,7 @@ export function renderMarkdown(r: Report): string {
     `# Has someone built it? ${text(r.idea)} (${r.country.toUpperCase()})`,
     '',
     `Verdict: ${r.verdict}`,
-    `Checked ${longDate(r.checkedOn)} · ${r.pagesOpened} pages opened · ${r.sourcesUnavailable.length} sources unavailable`,
+    `Checked ${text(longDate(r.checkedOn))} · ${r.pagesOpened} pages opened · ${r.sourcesUnavailable.length} sources unavailable`,
     `Understood as: ${text(u.job)} · for ${text(u.audience)} · ${text(u.where)} · ${text(u.platform)}`,
     '',
     `## Direct rivals (${r.direct.length})`,

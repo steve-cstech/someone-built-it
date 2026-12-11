@@ -134,6 +134,64 @@ describe('toCandidates', () => {
   });
 });
 
+describe('toCandidates: addresses that are not public web hosts', () => {
+  const DROPPED = [
+    'http://localhost/',
+    'http://localhost:8080/pricing',
+    'https://app.localhost/',
+    'https://printer.local/',
+    'https://db.internal/',
+    'https://x.corp.internal/pricing',
+    'http://127.0.0.1/',
+    'http://10.0.0.1/pricing',
+    'http://192.168.1.1/',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://8.8.8.8/',
+    'http://[::1]/',
+    'http://[fe80::1]/',
+    'http://[2606:4700:4700::1111]/',
+    'http://2130706433/',
+    'ftp://files.example.com/x',
+    'javascript:alert(1)',
+    'file:///etc/passwd',
+    'data:text/html,hi',
+  ];
+
+  it.each(DROPPED)('drops %s', (url) => {
+    expect(toCandidates([hit(url)])).toEqual([]);
+  });
+
+  it('keeps ordinary hosts that merely contain those words', () => {
+    const urls = ['https://localhost.example.com/', 'https://internal.example/', 'https://local.example.org/', 'https://notlocal.com/'];
+    expect(toCandidates(urls.map((u) => hit(u)))).toHaveLength(4);
+  });
+
+  it('drops them from a mixed list and keeps the rest in order', () => {
+    const candidates = toCandidates([hit('http://10.0.0.1/'), hit('https://good.example/'), hit('http://localhost/x'), hit('https://also-good.example/')]);
+    expect(candidates.map((c) => c.key)).toEqual(['domain:good.example', 'domain:also-good.example']);
+  });
+
+  it('records each dropped address in the trail as a decision', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sbi-cand-'));
+    try {
+      const t = new TrailWriter(dir, 'run1', []);
+      toCandidates([hit('http://169.254.169.254/latest/'), hit('https://good.example/'), hit('ftp://x.example/')], t);
+      const lines = readFileSync(join(t.dir, 'decisions.jsonl'), 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as { step: string; subject: string; data: { outcome: string; reason: string } });
+      expect(lines.map((l) => l.subject)).toEqual(['http://169.254.169.254/latest/', 'ftp://x.example/']);
+      for (const l of lines) {
+        expect(l.step).toBe('candidates');
+        expect(l.data.outcome).toBe('dropped');
+        expect(l.data.reason).toMatch(/not a public|not an http/);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 let runsDir: string;
 let trail: TrailWriter;
 beforeEach(() => {
@@ -299,5 +357,18 @@ describe('openCandidates', () => {
     expect(readdirSync(join(trail.dir, 'pages'))).toHaveLength(2);
     expect(trailLines('decisions.jsonl')).toHaveLength(2);
     expect(JSON.stringify(trailLines('decisions.jsonl'))).toContain('"outcome":"unchecked"');
+  });
+});
+
+describe('openCandidates: a refused address', () => {
+  it('lists it as not opened, with the reason from the page', async () => {
+    const result = await openCandidates([cand(1)], {
+      maxPages: 40,
+      fetchAttemptsSoFar: 0,
+      fetch: async (url) => page(url, { status: 0, empty: true, text: '', reason: 'not opened: address is not a public internet host' }),
+      trail,
+    });
+    expect(result.opened).toEqual([]);
+    expect(result.unchecked).toEqual([{ what: 'Site 1 (https://site1.example/)', reason: 'not opened: address is not a public internet host' }]);
   });
 });
