@@ -37,11 +37,15 @@ const BROADEN_SYSTEM = [
   'Each query is a short phrase a person would type into a search box. Do not invent product names. Queries only.',
 ].join('\n');
 
-/** Lower case, punctuation to spaces, whitespace collapsed: the form used to spot repeated queries. */
+/**
+ * Composed (NFC) form, lower case, punctuation to spaces, whitespace collapsed: the form used to spot repeated queries.
+ * Combining marks (\p{M}) are kept: in Indic scripts and decomposed text they are part of the word.
+ */
 function queryKey(text: string): string {
   return text
+    .normalize('NFC')
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ')
     .trim();
 }
 

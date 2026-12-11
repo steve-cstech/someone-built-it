@@ -4,9 +4,9 @@ import { broadenQueries, writeQueries } from '../src/pipeline/queries.js';
 import type { Idea, Query, QueryAngle } from '../src/types.js';
 
 const idea: Idea = {
-  raw: 'An app that reminds allotment holders when to sow each crop',
-  job: 'remind when to sow crops',
-  audience: 'allotment holders',
+  raw: 'An app that tells church bell ringers which practice night their tower is free',
+  job: 'show free bell tower practice nights',
+  audience: 'church bell ringers',
   where: 'unspecified',
   platform: 'app',
 };
@@ -16,7 +16,7 @@ const ANGLES: QueryAngle[] = ['job', 'audience', 'alternative-to', 'app-for', 'c
 function reply(n: number, angles: QueryAngle[] = ANGLES) {
   return {
     queries: Array.from({ length: n }, (_, i) => ({
-      text: `sowing reminder query ${i + 1}`,
+      text: `tower practice query ${i + 1}`,
       angle: angles[i % angles.length]!,
     })),
   };
@@ -72,7 +72,31 @@ describe('writeQueries', () => {
   });
 
   it('removes duplicate model queries that differ only by case, spacing or punctuation', async () => {
-    const r = { queries: [...reply(6).queries, { text: 'Sowing  reminder QUERY 1!', angle: 'job' as const }] };
+    const r = { queries: [...reply(6).queries, { text: 'Tower  practice QUERY 1!', angle: 'job' as const }] };
+    const out = await writeQueries(idea, 'gb', fake('queries', r));
+    expect(out).toHaveLength(7);
+  });
+
+  it('keeps distinct non-Latin queries that differ only by a combining vowel sign', async () => {
+    const r = {
+      queries: [
+        ...reply(4).queries,
+        { text: '\u0916\u0947\u0924\u0940 \u0910\u092a', angle: 'country' as const },
+        { text: '\u0916\u093e\u0924\u0940 \u0910\u092a', angle: 'country' as const },
+      ],
+    };
+    const out = await writeQueries(idea, 'in', fake('queries', r));
+    expect(out).toHaveLength(7);
+  });
+
+  it('treats composed and decomposed forms of the same text as one query', async () => {
+    const r = {
+      queries: [
+        ...reply(5).queries,
+        { text: 'caf\u00e9 rota', angle: 'job' as const },
+        { text: 'cafe\u0301 rota', angle: 'job' as const },
+      ],
+    };
     const out = await writeQueries(idea, 'gb', fake('queries', r));
     expect(out).toHaveLength(7);
   });
@@ -95,14 +119,14 @@ describe('writeQueries', () => {
     };
     await writeQueries(idea, 'gb', model);
     expect(seen[0]!.user).toContain(idea.raw);
-    expect(seen[0]!.user).toContain('allotment holders');
+    expect(seen[0]!.user).toContain('church bell ringers');
     expect(seen[0]!.user.toLowerCase()).toContain('gb');
     for (const a of ANGLES) expect(seen[0]!.system).toContain(a);
   });
 });
 
 describe('broadenQueries', () => {
-  const short = (n: number) => ({ queries: Array.from({ length: n }, (_, i) => `crop planner ${i + 1}`) });
+  const short = (n: number) => ({ queries: Array.from({ length: n }, (_, i) => `ringing rota ${i + 1}`) });
 
   it('returns 3 queries tagged broadened', async () => {
     const out: Query[] = await broadenQueries(idea, fake('broaden-queries', short(3)));
@@ -120,7 +144,7 @@ describe('broadenQueries', () => {
   });
 
   it('removes duplicates before counting', async () => {
-    const dup = { queries: ['crop planner', 'Crop Planner!', 'crop  planner'] };
+    const dup = { queries: ['ringing rota', 'Ringing Rota!', 'ringing  rota'] };
     await expect(broadenQueries(idea, fake('broaden-queries', dup, dup))).rejects.toBeInstanceOf(SchemaError);
   });
 });
