@@ -5,7 +5,7 @@ import { buildReport } from '../src/report/build.js';
 import { renderMarkdown } from '../src/report/markdown.js';
 import type { Report, SearchHit, Unchecked } from '../src/types.js';
 
-// Fixes from the first real run (11 Dec 2026, Haiku, an invented beekeeping idea): see docs/HANDOVER.md.
+// Fixes from the first real run (11 Dec 2026, Haiku, an invented beekeeping idea).
 
 const app = (n: number): SearchHit => ({
   title: `Store app ${n}`,

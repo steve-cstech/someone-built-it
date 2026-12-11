@@ -10,3 +10,6 @@ benchmark/proposed.jsonl
 # spec source document
 Spec *.pdf
 benchmark/review/
+
+# Private working notes, kept local only
+docs/HANDOVER.md
