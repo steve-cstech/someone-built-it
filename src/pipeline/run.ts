@@ -25,7 +25,7 @@ import type {
   Unchecked,
 } from '../types.js';
 import { classify, type ClassifyResult } from './classify.js';
-import { findEarnings } from './earnings.js';
+import { EARNINGS_MAX_PAGES, findEarnings } from './earnings.js';
 import { EXTRACT_FAILED, extractForRival } from './extract.js';
 import { decideVerdict } from './verdict.js';
 import { hostRefusal } from '../sources/netguard.js';
@@ -255,8 +255,15 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
     return results;
   };
 
-  say(`Opening up to ${maxPages} pages`);
-  const first = await openCandidates(candidates, { maxPages, fetchAttemptsSoFar: 0, fetch: opts.fetch, trail });
+  // Pages kept back for the earnings search, so the rival passes cannot use the whole cap before it runs (on the first
+  // real run, 11 Dec 2026, they always did). EARNINGS_MAX_PAGES are kept back, only from a cap of at least twice that,
+  // so a deliberately small --max-pages still goes entirely to rival candidates.
+  const earningsPlanned = preset.earnings && opts.sources.some((s) => s.id === 'web');
+  const reserved = earningsPlanned && maxPages >= 2 * EARNINGS_MAX_PAGES ? EARNINGS_MAX_PAGES : 0;
+  const rivalPageCap = maxPages - reserved;
+
+  say(`Opening up to ${rivalPageCap} pages`);
+  const first = await openCandidates(candidates, { maxPages: rivalPageCap, fetchAttemptsSoFar: 0, fetch: opts.fetch, trail });
   unchecked.push(...first.unchecked);
   opened.push(...first.opened);
   say(`Opened ${first.opened.length} pages, judging them`);
@@ -306,7 +313,7 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
   if (discovered.length > 0) {
     say(`Opening ${discovered.length} products named on those pages`);
     const second = await openCandidates(discovered, {
-      maxPages,
+      maxPages: rivalPageCap,
       fetchAttemptsSoFar: first.fetchAttempts,
       fetch: opts.fetch,
       trail,
@@ -322,7 +329,7 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
   // opened and judged within the same cap. A failure here is reported, never allowed to throw away the first pass.
   let broadenedRetryRan = false;
   if (!rivals.some((r) => r.label === 'direct')) {
-    if (fetchAttempts >= maxPages) {
+    if (fetchAttempts >= rivalPageCap) {
       trail.decision('broadened-retry', 'skipped', { outcome: 'skipped', reason: 'page cap already reached' });
       unchecked.push({ what: BROADENED_RETRY, reason: 'not run: --max-pages cap already reached' });
     } else {
@@ -350,7 +357,7 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
           newCandidates: fresh.length,
         });
         say(`Opening ${fresh.length} new candidates from the broader searches`);
-        const third = await openCandidates(fresh, { maxPages, fetchAttemptsSoFar: fetchAttempts, fetch: opts.fetch, trail });
+        const third = await openCandidates(fresh, { maxPages: rivalPageCap, fetchAttemptsSoFar: fetchAttempts, fetch: opts.fetch, trail });
         unchecked.push(...third.unchecked);
         opened.push(...third.opened);
         fetchAttempts += third.fetchAttempts;
@@ -386,6 +393,17 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
       if (rival) rival.facts = out.facts;
       if (out.unchecked) unchecked.push(out.unchecked);
     });
+  }
+
+  // The rival passes stopped at their share of the cap: the report gives the cap the user set, and says how it was split.
+  if (cappedAt !== undefined) {
+    cappedAt = maxPages;
+    if (reserved > 0) {
+      unchecked.push({
+        what: 'pages kept for the earnings search',
+        reason: `${reserved} of the ${maxPages} pages were kept for the earnings search, so at most ${rivalPageCap} went to rival candidates`,
+      });
+    }
   }
 
   // Earnings: the web is searched for revenue listings and founders' own figures, and the pages found are read. These

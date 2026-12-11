@@ -813,6 +813,58 @@ describe('runPipeline earnings step', () => {
     expect(decisionsOf(runDir).find((d) => d.step === 'earnings')).toBeDefined();
   });
 
+  it('keeps 6 pages of the cap for the earnings search, so it runs even when rival candidates outnumber the cap', async () => {
+    const many = Array.from({ length: 10 }, (_, i) => `https://tool${i + 1}.example/`);
+    const { opts, fetched, labels } = buildWorld(
+      world({
+        hits: many.map((u, i) => worldHit(u, `Tool ${i + 1}`)),
+        pages: { ...world().pages, ...Object.fromEntries(many.map((u) => [u, worldPage(u, u, BED_TEXT)])) },
+      }),
+    );
+    const { report } = await runPipeline({ ...opts, maxPages: 12 });
+    expect(fetched.filter((u) => u.startsWith('https://tool'))).toHaveLength(6);
+    expect(labels).toContain('earnings');
+    expect(report.earnings.map((e) => e.url).sort()).toEqual([BLOG, LISTING].sort());
+    expect(report.cappedAt).toBe(12);
+    expect(report.unchecked).toContainEqual({
+      what: 'pages kept for the earnings search',
+      reason: '6 of the 12 pages were kept for the earnings search, so at most 6 went to rival candidates',
+    });
+    expect(report.unchecked.some((u) => u.what === 'earnings search')).toBe(false);
+  });
+
+  it('keeps no pages back from a cap under 12, so a small --max-pages goes to rival candidates', async () => {
+    const many = Array.from({ length: 10 }, (_, i) => `https://tool${i + 1}.example/`);
+    const { opts, fetched } = buildWorld(
+      world({
+        hits: many.map((u, i) => worldHit(u, `Tool ${i + 1}`)),
+        pages: { ...world().pages, ...Object.fromEntries(many.map((u) => [u, worldPage(u, u, BED_TEXT)])) },
+      }),
+    );
+    const { report } = await runPipeline({ ...opts, maxPages: 11 });
+    expect(fetched.filter((u) => u.startsWith('https://tool'))).toHaveLength(10);
+    expect(report.unchecked.some((u) => u.what === 'pages kept for the earnings search')).toBe(false);
+  });
+
+  it('keeps no pages back when the earnings search cannot run (no web source)', async () => {
+    const many = Array.from({ length: 10 }, (_, i) => `https://tool${i + 1}.example/`);
+    const { opts, fetched } = buildWorld(
+      world({
+        hits: [],
+        pages: { ...world().pages, ...Object.fromEntries(many.map((u) => [u, worldPage(u, u, BED_TEXT)])) },
+        broaden: { queries: ['tool'], hits: [] },
+      }),
+    );
+    const github = {
+      id: 'github' as const,
+      main: false,
+      search: () => Promise.resolve({ hits: many.map((u, i) => ({ ...worldHit(u, `Tool ${i + 1}`), source: 'github' as const })), calls: 0, perQuery: [] }),
+    };
+    const { report } = await runPipeline({ ...opts, sources: [github], maxPages: 4 });
+    expect(fetched).toHaveLength(4);
+    expect(report.unchecked.some((u) => u.what === 'pages kept for the earnings search')).toBe(false);
+  });
+
   it('bills the two earnings searches as search calls', async () => {
     const { opts, searched } = buildWorld(world());
     const { cost } = await runPipeline(opts);
