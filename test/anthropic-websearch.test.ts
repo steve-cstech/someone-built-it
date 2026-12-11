@@ -150,6 +150,19 @@ describe('completeWithWebSearch (Anthropic adapter)', () => {
     expect(usageOf(err)?.usd).toBeCloseTo((400 * PRICES.inputPerMTok) / 1_000_000 + WEB_SEARCH_USD_PER_SEARCH, 10);
   });
 
+  it.each(['refusal', 'max_tokens'])(
+    'fails, with the spend recorded, on stop_reason %s even when some text came back, and never converts it',
+    async (stop) => {
+      const partial = text("I can't help with that. Alpha (https://alpha.example/)");
+      const { create, provider } = setup([reply([partial], { stop, input: 400, output: 100, searches: 1 }), reply([text(JSON.stringify({ result: [] }))])]);
+      const err = await provider.completeWithWebSearch!({ system: 's', user: 'u', schema, label: 'baseline' }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toContain(stop);
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(usageOf(err)?.usd).toBeCloseTo((400 * PRICES.inputPerMTok + 100 * PRICES.outputPerMTok) / 1_000_000 + WEB_SEARCH_USD_PER_SEARCH, 10);
+    },
+  );
+
   it('retries the conversion once on a bad reply, billing both', async () => {
     const { create, provider } = setup([
       reply([answer], { searches: 1, input: 100, output: 10 }),

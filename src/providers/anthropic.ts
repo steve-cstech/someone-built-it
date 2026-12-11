@@ -18,7 +18,7 @@ export const PRICES = { inputPerMTok: 4, outputPerMTok: 20 } as const;
 export const WEB_SEARCH_TOOL_TYPE = 'web_search_20260318';
 /** USD per search: "$10 USD per 1,000 searches" on the Claude API, charged on top of tokens. Failed searches are not billed. */
 export const WEB_SEARCH_USD_PER_SEARCH = 0.01;
-/** Most searches one call may run. Caps the search fee at 10 x $0.01 per call. */
+/** Most searches one request may run (`max_uses`). Whether it also caps a continued turn is unverified, see docs/providers.md. */
 export const WEB_SEARCH_MAX_USES = 10;
 /** A long search turn can come back paused; the paused turn is continued at most this many times. */
 export const WEB_SEARCH_MAX_CONTINUATIONS = 5;
@@ -131,8 +131,13 @@ export function createAnthropicProvider(cfg: Config, client?: MessagesClient): M
           meter(response.usage);
         }
         const answer = readSearchAnswer(response.content);
+        // A refusal or a reply cut off at max_tokens is not an answer, even when some text came back: converting it
+        // would read as "no products exist" or as a shorter list than the model meant.
+        if (response.stop_reason === 'refusal' || response.stop_reason === 'max_tokens') {
+          throw new Error(`Web search for "${req.label}" did not finish its answer (stop_reason ${response.stop_reason})`);
+        }
         if (answer.text === '') {
-          // A refusal or a cut-off reply has no answer. Converting an empty text would read as "no products exist".
+          // No text at all would also read as "no products exist".
           throw new Error(`Web search for "${req.label}" returned no text (stop_reason ${response.stop_reason ?? 'none'})`);
         }
         const wrapped = z.object({ result: req.schema });
