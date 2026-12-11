@@ -101,6 +101,36 @@ describe('createGitHubSource', () => {
     ]);
   });
 
+  it('treats a homepage on a registry, docs or user-pages host as no homepage, so two such repos stay two candidates', async () => {
+    const { fetchImpl } = stubFetch(() =>
+      ok(
+        repo('a/one', { homepage: 'https://pypi.org/project/one/' }),
+        repo('a/two', { homepage: 'https://pypi.org/project/two' }),
+        repo('b/x', { homepage: 'https://b.github.io/x' }),
+        repo('c/y', { homepage: 'https://www.npmjs.com/package/y' }),
+        repo('d/z', { homepage: 'https://crates.io/crates/z' }),
+        repo('e/w', { homepage: 'https://pkg.go.dev/example.com/w' }),
+        repo('f/v', { homepage: 'https://v.readthedocs.io/en/latest/' }),
+        repo('g/u', { homepage: 'https://docs.rs/u' }),
+        repo('h/t', { homepage: 'https://hub.docker.com/r/h/t' }),
+        repo('i/real', { homepage: 'https://realproduct.example/' }),
+      ),
+    );
+    const result = await run(createGitHubSource(undefined, fetchImpl).search([q('x')], 'gb'));
+    expect(result.hits.map((h) => h.url)).toEqual([
+      'https://github.com/a/one',
+      'https://github.com/a/two',
+      'https://github.com/b/x',
+      'https://github.com/c/y',
+      'https://github.com/d/z',
+      'https://github.com/e/w',
+      'https://github.com/f/v',
+      'https://github.com/g/u',
+      'https://github.com/h/t',
+      'https://realproduct.example/',
+    ]);
+  });
+
   it('skips an item with no usable address and de-duplicates by address across queries, the first query keeping the credit', async () => {
     const { fetchImpl } = stubFetch(() => ok(repo('a/one'), { full_name: 'broken' }, 'not an object', repo('a/two')));
     const result = await run(createGitHubSource(undefined, fetchImpl).search([q('first'), q('second')], 'gb'));
@@ -227,6 +257,38 @@ describe('createGitHubSource', () => {
       const result = await run(createGitHubSource(undefined, fetchImpl).search([q('1'), q('2'), q('3'), q('4'), q('5')], 'gb'));
       expect(calls).toHaveLength(3);
       expect(result.unavailable).toContain('reply was not valid JSON');
+    });
+
+    it('says how many searches never ran when a fatal error stops the source part way', async () => {
+      const queries = ['1', '2', '3', '4', '5', '6', '7', '8'].map((n) => q(n));
+      const { fetchImpl, calls } = stubFetch((_url, call) => (call < 3 ? ok(repo(`a/r${call}`)) : json({ message: 'rate limit' }, 403, { 'x-ratelimit-remaining': '0' })));
+      const result = await run(createGitHubSource('tok', fetchImpl).search(queries, 'gb'));
+      expect(calls).toHaveLength(3);
+      expect(result.unavailable).toBe('github: 1 of 8 searches failed, 5 not run (403 rate limit reached)');
+    });
+
+    it('says how many searches never ran when three failures in a row stop the source', async () => {
+      const { fetchImpl } = stubFetch((_url, call) => (call === 1 ? ok(repo('a/one')) : json({ message: 'Validation Failed' }, 422)));
+      const result = await run(createGitHubSource(undefined, fetchImpl).search(['1', '2', '3', '4', '5', '6'].map((n) => q(n)), 'gb'));
+      expect(result.unavailable).toBe('github: 3 of 6 searches failed, 2 not run (422)');
+    });
+
+    it('names the searches that did not run even when no hit was found', async () => {
+      const { fetchImpl } = stubFetch(() => json({ message: 'Bad credentials' }, 401));
+      const result = await run(createGitHubSource('tok', fetchImpl).search([q('one'), q('two'), q('three')], 'gb'));
+      expect(result.unavailable).toBe('github: 401 the GITHUB_TOKEN was rejected (2 of 3 searches not run)');
+    });
+
+    it('treats a reply over the size cap as a failed query, not something to buffer (declared and streamed)', async () => {
+      const big = 'x'.repeat(2 * 1024 * 1024);
+      const declared = new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'content-length': String(big.length) } });
+      const streamed = new Response(JSON.stringify({ items: [], pad: big }), { status: 200 });
+      for (const res of [declared, streamed]) {
+        const { fetchImpl } = stubFetch(() => res);
+        const result = await run(createGitHubSource(undefined, fetchImpl).search([q('one')], 'gb'));
+        expect(result.hits).toEqual([]);
+        expect(result.unavailable).toBe('github: reply was too large');
+      }
     });
 
     it('reports a network error as unavailable instead of throwing', async () => {

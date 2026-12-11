@@ -46,7 +46,7 @@ function discard(response: Response): void {
 }
 
 /** Reads the body as text, giving up (undefined) once it is over `maxBytes`. */
-async function readBody(response: Response, maxBytes: number): Promise<string | undefined> {
+export async function readBody(response: Response, maxBytes: number): Promise<string | undefined> {
   const declared = Number(response.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > maxBytes) {
     discard(response);

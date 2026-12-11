@@ -1,6 +1,7 @@
 import { USER_AGENT } from '../config.js';
 import { redactSecrets, secretForms } from '../redact.js';
 import type { Query, QueryAngle, SearchHit } from '../types.js';
+import { readBody } from './fetch.js';
 import { guardedFetch, hostRefusal } from './netguard.js';
 import type { Source, SourceResult } from './source.js';
 
@@ -10,6 +11,8 @@ const RESULTS_PER_QUERY = 10;
 const QUERY_MAX = 256;
 const SNIPPET_MAX = 300;
 const REQUEST_TIMEOUT_MS = 15_000;
+// A ten-item search reply is well under 100 KB; anything near this is not a GitHub reply.
+const MAX_REPLY_BYTES = 1024 * 1024;
 // docs/providers.md, "GitHub repository search": search allows 10 requests a minute without a token and 30 with
 // one. 6.5 s and 2.5 s give about 9 and 24 a minute, under both with margin.
 const GAP_NO_TOKEN_MS = 6500;
@@ -43,6 +46,20 @@ function snippetOf(description: unknown): string {
   return flat.length <= SNIPPET_MAX ? flat : `${flat.slice(0, SNIPPET_MAX - 1).trimEnd()}…`;
 }
 
+/**
+ * Hosts where a homepage names a package, a docs site or a user's pages, not a product: rivalKey() would key every
+ * repo on one of them as the same candidate. Such a repo keeps its repository address, which keys by owner/repo.
+ */
+const NON_PRODUCT_HOSTS: readonly string[] = [
+  'pypi.org', 'npmjs.com', 'npmjs.org', 'crates.io', 'pkg.go.dev', 'docs.rs', 'hub.docker.com', 'rubygems.org',
+  'packagist.org', 'nuget.org', 'readthedocs.io', 'readthedocs.org', 'github.io',
+];
+
+function isNonProductHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^www\./, '').replace(/\.$/, '');
+  return NON_PRODUCT_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+}
+
 /** The repository's homepage as a public http(s) address, or undefined. A bare host such as `example.com/app` gets https. */
 function homepageOf(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
@@ -59,6 +76,7 @@ function homepageOf(value: unknown): string | undefined {
   if (hostRefusal(parsed.href)) return undefined;
   // A single word ("none", "tbd") parses as https://none/ but is no web address.
   if (!parsed.hostname.includes('.')) return undefined;
+  if (isNonProductHost(parsed.hostname)) return undefined;
   return parsed.href;
 }
 
@@ -130,9 +148,16 @@ export function createGitHubSource(token?: string, fetchImpl: typeof fetch = gua
       if (res.status === 401) throw new GitHubError('401 the GITHUB_TOKEN was rejected', true);
       throw new GitHubError(String(res.status), false);
     }
+    let text: string | undefined;
+    try {
+      text = await readBody(res, MAX_REPLY_BYTES);
+    } catch (err) {
+      throw new GitHubError(reason(err, token), false);
+    }
+    if (text === undefined) throw new GitHubError('reply was too large', false);
     let body: unknown;
     try {
-      body = JSON.parse(await res.text());
+      body = JSON.parse(text);
     } catch {
       throw new GitHubError('reply was not valid JSON', false);
     }
@@ -182,8 +207,10 @@ export function createGitHubSource(token?: string, fetchImpl: typeof fetch = gua
           const why = reason(err, token);
           firstReason ??= why;
           perQuery.push({ query: query.text, hits: [], error: why });
-          if (err instanceof GitHubError && err.fatal) break;
-          if (consecutive >= MAX_CONSECUTIVE_FAILURES) break;
+          if ((err instanceof GitHubError && err.fatal) || consecutive >= MAX_CONSECUTIVE_FAILURES) {
+            notRun = eligible.length - i - 1;
+            break;
+          }
         }
       }
 
@@ -191,8 +218,12 @@ export function createGitHubSource(token?: string, fetchImpl: typeof fetch = gua
         return { hits, calls, perQuery, unavailable: `github: ${notRun} of ${eligible.length} searches not run (${exhausted})` };
       }
       if (failures === 0) return { hits, calls, perQuery };
-      if (hits.length === 0) return { hits, calls, perQuery, unavailable: `github: ${firstReason}` };
-      return { hits, calls, perQuery, unavailable: `github: ${failures} of ${eligible.length} searches failed (${firstReason})` };
+      if (hits.length === 0) {
+        const skipped = notRun > 0 ? ` (${notRun} of ${eligible.length} searches not run)` : '';
+        return { hits, calls, perQuery, unavailable: `github: ${firstReason}${skipped}` };
+      }
+      const skipped = notRun > 0 ? `, ${notRun} not run` : '';
+      return { hits, calls, perQuery, unavailable: `github: ${failures} of ${eligible.length} searches failed${skipped} (${firstReason})` };
     },
   };
 }
