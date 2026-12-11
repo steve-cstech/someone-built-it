@@ -128,7 +128,9 @@ describe('fetchPage refuses private destinations', () => {
   });
 
   it('an ordinary network error has no refusal reason', async () => {
-    const impl = (async () => {
+    // robots.txt answers 404 (no rules), so the network error is the page's own.
+    const impl = (async (input: string | URL | Request) => {
+      if (String(input).endsWith('/robots.txt')) return new Response('', { status: 404 });
       throw new TypeError('fetch failed', { cause: new Error('ECONNRESET') });
     }) as unknown as typeof fetch;
     const page = await fetchPage('https://a.com/x', opts(impl));
@@ -244,8 +246,10 @@ describe('robots.txt body is capped while streaming', () => {
   it('stops reading and cancels the stream at the cap, and still applies the rules read before it', async () => {
     const { stream, state } = endlessBody('User-agent: *\nDisallow: /private\n');
     const impl = stubFetch({ 'https://a.com/robots.txt': () => new Response(stream, { status: 200, headers: { 'content-type': 'text/plain' } }) });
-    expect(await isAllowed('https://a.com/private/x', UA, impl, createRobotsCache())).toBe(false);
-    expect(await isAllowed('https://a.com/open', UA, impl, createRobotsCache())).toBe(true);
+    // One cache, so the body is read once (the endless stream cannot be read twice).
+    const cache = createRobotsCache();
+    expect(await isAllowed('https://a.com/private/x', UA, impl, cache)).toBe(false);
+    expect(await isAllowed('https://a.com/open', UA, impl, cache)).toBe(true);
     // Reads stop shortly after the cap. Without a counter this stream would never end.
     expect(state.cancelled).toBe(true);
     expect(state.pulled).toBeLessThan(2 * (CAP + 2 * 64 * 1024));

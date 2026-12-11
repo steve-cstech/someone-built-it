@@ -2,7 +2,7 @@ import { load } from 'cheerio';
 import type { OpenedPage } from '../types.js';
 import type { PageCache } from './cache.js';
 import { fetchRefusal, guardedFetch, isRefusal, REFUSAL_REASON } from './netguard.js';
-import { createRobotsCache, isAllowed, ROBOTS_TIMEOUT_MS, type RobotsCache } from './robots.js';
+import { createRobotsCache, ROBOTS_TIMEOUT_MS, robotsVerdict, type RobotsCache } from './robots.js';
 
 export interface FetchOptions {
   cache: PageCache;
@@ -26,6 +26,10 @@ const defaultRobotsCaches = new WeakMap<PageCache, RobotsCache>();
 export function failedPage(url: string, finalUrl: string, status: number): OpenedPage {
   return { url, finalUrl, status, title: '', text: '', links: [], fetchedAt: new Date().toISOString(), fromCache: false, empty: true };
 }
+
+/** The reason for a page not opened because its site's robots.txt answered 5xx or could not be reached. */
+export const ROBOTS_UNREADABLE_REASON =
+  'not opened: robots.txt could not be read (server error or unreachable), so the site counts as disallowed';
 
 /** A page this tool refused to request: status 0, with the reason that goes under "What I could not check". */
 export function refusedPage(url: string, finalUrl: string): OpenedPage {
@@ -124,7 +128,9 @@ async function loadPage(url: string, opts: FetchOptions, fetchImpl: typeof fetch
     // Every hop is checked before anything is sent (a literal private address, a local name). A name that resolves
     // to a private address is refused later, at connection time, by the guarded fetch.
     if (fetchRefusal(current)) return refusedPage(url, current);
-    if (!(await isAllowed(current, opts.userAgent, fetchImpl, robotsCache, Math.min(opts.timeoutMs, ROBOTS_TIMEOUT_MS)))) return failedPage(url, current, -1);
+    const robots = await robotsVerdict(current, opts.userAgent, fetchImpl, robotsCache, Math.min(opts.timeoutMs, ROBOTS_TIMEOUT_MS));
+    if (robots === 'unreadable') return { ...failedPage(url, current, -1), reason: ROBOTS_UNREADABLE_REASON };
+    if (robots === 'disallowed') return failedPage(url, current, -1);
     let res: Response;
     try {
       res = await fetchImpl(current, {
@@ -178,7 +184,7 @@ async function loadPage(url: string, opts: FetchOptions, fetchImpl: typeof fetch
 /**
  * Opens one page. Never throws: every failure comes back as an OpenedPage with `empty: true` and a status
  * (HTTP status, 0 for a network error, timeout, redirect loop, bad address or a refused private address (then `reason` says
- * so), -1 for a robots.txt disallow).
+ * so), -1 for a robots.txt disallow, or a robots.txt that answered 5xx or could not be reached).
  * Only 2xx answers are cached, so a transient failure or a robots block is tried again next time.
  */
 export async function fetchPage(url: string, opts: FetchOptions): Promise<OpenedPage> {

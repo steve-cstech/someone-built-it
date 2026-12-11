@@ -189,15 +189,19 @@ describe('fetchPage: pages that cannot be used never throw (Review Focus 3)', ()
   });
 
   it('returns status 0 for a network error', async () => {
-    const impl = (async () => {
+    // robots.txt answers 404 (no rules), so the network error is the page's own.
+    const impl = (async (input: string | URL | Request) => {
+      if (String(input).endsWith('/robots.txt')) return new Response('', { status: 404 });
       throw new TypeError('fetch failed');
     }) as unknown as typeof fetch;
     expect(await fetchPage('https://a.com/x', opts(impl))).toMatchObject({ empty: true, status: 0 });
   });
 
   it('returns status 0 for a timeout', async () => {
-    const impl = ((_input: unknown, init?: RequestInit) =>
-      new Promise((_resolve, reject) => {
+    const impl = ((input: unknown, init?: RequestInit) =>
+      new Promise((resolve, reject) => {
+        // robots.txt answers 404 (no rules), so the timeout is the page's own.
+        if (String(input).endsWith('/robots.txt')) return resolve(new Response('', { status: 404 }));
         // Like real fetch: an already-aborted signal rejects at once.
         if (init?.signal?.aborted) reject(init.signal.reason);
         init?.signal?.addEventListener('abort', () => reject(init.signal!.reason));
@@ -264,18 +268,26 @@ describe('fetchPage: robots.txt', () => {
     expect(await fetchPage('https://a.com/x', opts(impl))).toMatchObject({ status: -1, empty: true });
   });
 
-  it('allows a page when robots.txt is missing, errors, or cannot be fetched', async () => {
+  it('allows a page when robots.txt is missing (4xx: no rules, RFC 9309 2.3.1.3)', async () => {
     const missing = stubFetch({ 'https://a.com/x': html(FILLER) });
     expect((await fetchPage('https://a.com/x', opts(missing))).status).toBe(200);
 
-    const serverError = stubFetch({ 'https://b.com/robots.txt': new Response('x', { status: 503 }), 'https://b.com/x': html(FILLER) });
-    expect((await fetchPage('https://b.com/x', opts(serverError))).status).toBe(200);
+    const gone = stubFetch({ 'https://d.com/robots.txt': new Response('x', { status: 410 }), 'https://d.com/x': html(FILLER) });
+    expect((await fetchPage('https://d.com/x', opts(gone))).status).toBe(200);
+  });
+
+  it('does not open a page when robots.txt answers 5xx or cannot be reached (RFC 9309 2.3.1.4: assume complete disallow)', async () => {
+    const UNREADABLE = 'not opened: robots.txt could not be read (server error or unreachable), so the site counts as disallowed';
+    const seen: Seen[] = [];
+    const serverError = stubFetch({ 'https://b.com/robots.txt': new Response('x', { status: 503 }), 'https://b.com/x': html(FILLER) }, seen);
+    expect(await fetchPage('https://b.com/x', opts(serverError))).toMatchObject({ status: -1, empty: true, reason: UNREADABLE });
+    expect(seen.map((s) => s.url)).toEqual(['https://b.com/robots.txt']);
 
     const broken = (async (input: string | URL | Request) => {
       if (String(input).endsWith('/robots.txt')) throw new TypeError('socket hang up');
       return html(FILLER);
     }) as unknown as typeof fetch;
-    expect((await fetchPage('https://c.com/x', opts(broken))).status).toBe(200);
+    expect(await fetchPage('https://c.com/x', opts(broken))).toMatchObject({ status: -1, empty: true, reason: UNREADABLE });
   });
 
   it('fetches robots.txt once per host for the run', async () => {

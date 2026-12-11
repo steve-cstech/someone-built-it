@@ -1,10 +1,16 @@
 import robotsParser from 'robots-parser';
-import { fetchRefusal, guardedFetch } from './netguard.js';
+import { fetchRefusal, guardedFetch, isRefusal } from './netguard.js';
 
 type Robots = ReturnType<typeof robotsParser>;
 
-/** Per-run store of robots.txt answers: one fetch per origin, shared by concurrent callers. `null` means no usable file. */
-export type RobotsCache = Map<string, Promise<Robots | null>>;
+/** RFC 9309 2.3.1.4: a robots.txt that answers 5xx or cannot be reached means complete disallow. */
+const UNREADABLE = 'unreadable';
+
+/** Per-run store of robots.txt answers: one fetch per origin, shared by concurrent callers. `null` means no rules apply. */
+export type RobotsCache = Map<string, Promise<Robots | null | typeof UNREADABLE>>;
+
+/** Whether a page may be fetched: `unreadable` means robots.txt answered 5xx or could not be reached, so it may not. */
+export type RobotsVerdict = 'allowed' | 'disallowed' | 'unreadable';
 
 export function createRobotsCache(): RobotsCache {
   return new Map();
@@ -69,37 +75,48 @@ async function readCapped(response: Response): Promise<string> {
   return new TextDecoder('utf-8').decode(Buffer.concat(chunks));
 }
 
-async function loadRobots(origin: string, userAgent: string, fetchImpl: typeof fetch, timeoutMs: number): Promise<Robots | null> {
+/**
+ * The rules for one origin, following RFC 9309 2.3.1: a 2xx file is parsed; a 4xx (no file) means no rules; a 5xx, a
+ * timeout or a network failure means complete disallow. Two cases still count as no rules: more than five redirects
+ * (which the RFC lets a crawler treat as unavailable), and a robots.txt on a private address, which is never requested
+ * (the page fetch refuses such an address itself and says so).
+ */
+async function loadRobots(origin: string, userAgent: string, fetchImpl: typeof fetch, timeoutMs: number): Promise<Robots | null | typeof UNREADABLE> {
   const robotsUrl = `${origin}/robots.txt`;
   try {
     const response = await fetchRobotsResponse(robotsUrl, userAgent, fetchImpl, AbortSignal.timeout(timeoutMs));
-    // A missing file (4xx) means no rules. The plan also counts a server error or a failed fetch as allowed.
-    if (!response?.ok) return null;
+    if (!response) return null;
+    if (response.status >= 500) {
+      response.body?.cancel().catch(() => undefined);
+      return UNREADABLE;
+    }
+    if (!response.ok) return null;
     const body = await readCapped(response);
     return robotsParser(robotsUrl, body);
-  } catch {
-    return null;
+  } catch (err) {
+    return isRefusal(err) ? null : UNREADABLE;
   }
 }
 
 /**
- * Whether `userAgent` may fetch `url` under the host's robots.txt. A robots.txt that cannot be fetched counts as allowed.
+ * Whether `userAgent` may fetch `url` under the host's robots.txt, and why not. A missing robots.txt allows everything;
+ * one that answers 5xx or cannot be reached allows nothing (`unreadable`).
  * Pass the same `cache` for a whole run so each origin is read once; without one every call fetches.
  */
-export async function isAllowed(
+export async function robotsVerdict(
   url: string,
   userAgent: string,
   fetchImpl: typeof fetch = guardedFetch(),
   cache: RobotsCache = createRobotsCache(),
   timeoutMs: number = ROBOTS_TIMEOUT_MS,
-): Promise<boolean> {
+): Promise<RobotsVerdict> {
   let origin: string;
   try {
     const parsed = new URL(url);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return 'disallowed';
     origin = parsed.origin;
   } catch {
-    return false;
+    return 'disallowed';
   }
   let pending = cache.get(origin);
   if (!pending) {
@@ -107,7 +124,19 @@ export async function isAllowed(
     cache.set(origin, pending);
   }
   const robots = await pending;
-  if (!robots) return true;
+  if (robots === UNREADABLE) return 'unreadable';
+  if (!robots) return 'allowed';
   // `undefined` means the address does not belong to this robots.txt; nothing forbids it.
-  return robots.isAllowed(url, productToken(userAgent)) !== false;
+  return robots.isAllowed(url, productToken(userAgent)) !== false ? 'allowed' : 'disallowed';
+}
+
+/** `robotsVerdict` as a yes or no: true only when the page may be fetched. */
+export async function isAllowed(
+  url: string,
+  userAgent: string,
+  fetchImpl: typeof fetch = guardedFetch(),
+  cache: RobotsCache = createRobotsCache(),
+  timeoutMs: number = ROBOTS_TIMEOUT_MS,
+): Promise<boolean> {
+  return (await robotsVerdict(url, userAgent, fetchImpl, cache, timeoutMs)) === 'allowed';
 }
