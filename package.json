@@ -23,6 +23,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "check:rule": "tsx benchmark/rule-ready.ts",
     "dev": "tsx src/cli.ts",
     "prepublishOnly": "npm run build"
   },
