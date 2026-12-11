@@ -1,0 +1,43 @@
+{
+  "web": {
+    "seedling swap app": [
+      {
+        "title": "SeedSwap - swap spare seedlings with your neighbours",
+        "url": "https://www.seedswap.example/?utm_source=search",
+        "snippet": "List the seedlings you have too many of and swap them with other allotment holders nearby.",
+        "source": "web",
+        "query": "seedling swap app"
+      },
+      {
+        "title": "PlotPal | Plant swaps for school garden clubs",
+        "url": "https://plotpal.example/pricing",
+        "snippet": "Plans for school garden clubs that want to swap plants between classes.",
+        "source": "web",
+        "query": "seedling swap app"
+      },
+      {
+        "title": "The best seed swap sites compared | Garden Notes",
+        "url": "https://gardennotes.example/best-seed-swap-sites",
+        "snippet": "We compared five places to swap seeds and seedlings online.",
+        "source": "web",
+        "query": "seedling swap app"
+      }
+    ],
+    "swap spare plants with neighbours": [
+      {
+        "title": "SeedSwap",
+        "url": "http://seedswap.example/",
+        "snippet": "Swap spare seedlings with neighbours.",
+        "source": "web",
+        "query": "swap spare plants with neighbours"
+      },
+      {
+        "title": "OldSprout - plant swaps",
+        "url": "https://oldsprout.example/",
+        "snippet": "Plant swaps near you.",
+        "source": "web",
+        "query": "swap spare plants with neighbours"
+      }
+    ]
+  }
+}

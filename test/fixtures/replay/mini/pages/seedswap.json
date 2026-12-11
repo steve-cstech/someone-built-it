@@ -1,0 +1,11 @@
+{
+  "url": "https://seedswap.example/",
+  "finalUrl": "https://seedswap.example/",
+  "status": 200,
+  "title": "SeedSwap",
+  "text": "SeedSwap Home How it works Pricing SeedSwap lets allotment holders list spare seedlings and swap them with neighbours. Free for up to ten listings, then 2 pounds a month. Available across the UK. Sign in or create an account to start swapping.",
+  "links": ["https://seedswap.example/pricing","https://seedswap.example/about"],
+  "fetchedAt": "2026-12-11T10:00:00.000Z",
+  "fromCache": false,
+  "empty": false
+}

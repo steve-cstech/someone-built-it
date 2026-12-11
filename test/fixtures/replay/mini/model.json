@@ -1,0 +1,56 @@
+{
+  "understand": [
+    { "job": "swap spare seedlings", "audience": "allotment holders", "where": "unspecified", "platform": "web app" }
+  ],
+  "queries": [
+    {
+      "queries": [
+        { "text": "seedling swap app", "angle": "job" },
+        { "text": "swap spare plants with neighbours", "angle": "job" },
+        { "text": "allotment seed sharing website", "angle": "audience" },
+        { "text": "alternative to seed swap groups", "angle": "alternative-to" },
+        { "text": "app for swapping garden plants", "angle": "app-for" },
+        { "text": "seedling exchange uk", "angle": "country" }
+      ]
+    }
+  ],
+  "classify:https://seedswap.example/": [
+    {
+      "sameJob": true,
+      "sameAudience": true,
+      "liveInCountry": true,
+      "evidence": "SeedSwap lets allotment holders list spare seedlings and swap them with neighbours.",
+      "namedProducts": []
+    }
+  ],
+  "classify:https://plotpal.example/pricing": [
+    {
+      "sameJob": true,
+      "sameAudience": false,
+      "liveInCountry": true,
+      "evidence": "PlotPal helps school garden clubs swap plants and seedlings between classes.",
+      "namedProducts": []
+    }
+  ],
+  "classify:https://gardennotes.example/best-seed-swap-sites": [
+    {
+      "sameJob": false,
+      "sameAudience": false,
+      "liveInCountry": true,
+      "evidence": "We compared five places to swap seeds and seedlings online.",
+      "namedProducts": [
+        { "name": "SwapAShoot", "url": "https://swapashoot.example/" },
+        { "name": "SeedSwap", "url": "https://seedswap.example/" }
+      ]
+    }
+  ],
+  "classify:https://swapashoot.example/": [
+    {
+      "sameJob": true,
+      "sameAudience": true,
+      "liveInCountry": true,
+      "evidence": "SwapAShoot connects allotment gardeners who want to trade spare shoots and seedlings.",
+      "namedProducts": []
+    }
+  ]
+}

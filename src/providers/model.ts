@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { z } from 'zod';
 
 export interface ModelUsage {
@@ -114,5 +116,35 @@ export class FakeModelProvider implements ModelProvider {
       req.validate,
     );
     return { value, usage: { inputTokens: 0, outputTokens: 0, usd: 0 } };
+  }
+}
+
+/**
+ * Wraps a real provider and saves every reply it returns, under its `requestKey`, to a JSON file in the
+ * shape `FakeModelProvider` reads (`{ [key]: reply[] }`), so a recorded run replays whatever order the
+ * concurrent calls arrive in. Identical requests keep their replies in order. A call that fails records
+ * nothing. The file is rewritten after every reply, so a run that stops half way keeps what it had.
+ * Starts empty: a new recording never merges with an older file.
+ */
+export class RecordingModelProvider implements ModelProvider {
+  readonly name: string;
+  readonly model: string;
+  private readonly recorded: Record<string, unknown[]> = {};
+
+  constructor(
+    private readonly inner: ModelProvider,
+    private readonly file: string,
+  ) {
+    this.name = inner.name;
+    this.model = inner.model;
+  }
+
+  async complete<T>(req: CompleteRequest<T>): Promise<{ value: T; usage: ModelUsage }> {
+    const out = await this.inner.complete(req);
+    const key = requestKey(req.label, req.system, req.user);
+    (this.recorded[key] ??= []).push(out.value);
+    mkdirSync(dirname(this.file), { recursive: true });
+    writeFileSync(this.file, `${JSON.stringify(this.recorded, null, 2)}\n`);
+    return out;
   }
 }

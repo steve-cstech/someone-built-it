@@ -1,0 +1,11 @@
+{
+  "url": "https://swapashoot.example/",
+  "finalUrl": "https://swapashoot.example/",
+  "status": 200,
+  "title": "SwapAShoot",
+  "text": "SwapAShoot Welcome. SwapAShoot connects allotment gardeners who want to trade spare shoots and seedlings. Create a free account, post what you have, and arrange a swap with someone on your site. Over 3,000 allotment sites in the UK. Free to join.",
+  "links": ["https://swapashoot.example/join"],
+  "fetchedAt": "2026-12-11T10:00:00.000Z",
+  "fromCache": false,
+  "empty": false
+}

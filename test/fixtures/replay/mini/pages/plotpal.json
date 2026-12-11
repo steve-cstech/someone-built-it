@@ -1,0 +1,11 @@
+{
+  "url": "https://plotpal.example/pricing",
+  "finalUrl": "https://plotpal.example/pricing",
+  "status": 200,
+  "title": "PlotPal pricing",
+  "text": "PlotPal Pricing Classroom plan 5 pounds a month. PlotPal helps school garden clubs swap plants and seedlings between classes. Teachers set up a club, pupils list what they have grown and the club leader approves each swap. Available in the UK and Ireland.",
+  "links": ["https://plotpal.example/","https://plotpal.example/contact"],
+  "fetchedAt": "2026-12-11T10:00:00.000Z",
+  "fromCache": false,
+  "empty": false
+}
