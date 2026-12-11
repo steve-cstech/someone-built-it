@@ -31,6 +31,8 @@ export interface Config {
   anthropicKey: string;
   braveKey: string;
   githubToken?: string;
+  /** The model id from SBI_MODEL, when set; the CLI's --model overrides it, and the provider checks it is known. */
+  model?: string;
   cacheDir: string;
   runsDir: string;
   firstRunMarker: string;
@@ -64,6 +66,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     anthropicKey,
     braveKey,
     githubToken,
+    model: clean(env.SBI_MODEL) || undefined,
     cacheDir: join(homedir(), '.cache', 'someone-built-it'),
     runsDir: resolve('./runs'),
     firstRunMarker: join(homedir(), '.config', 'someone-built-it', 'first-run'),

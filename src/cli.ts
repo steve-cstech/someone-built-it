@@ -7,7 +7,7 @@ import { DEPTHS, loadConfig, USER_AGENT, type Config } from './config.js';
 import { VERSION } from './index.js';
 import { runPipeline } from './pipeline/run.js';
 import { showPrivacyNoticeOnce } from './privacy.js';
-import { createAnthropicProvider } from './providers/anthropic.js';
+import { createAnthropicProvider, DEFAULT_MODEL, KNOWN_MODELS } from './providers/anthropic.js';
 import { createBraveProvider } from './providers/brave.js';
 import { RecordingModelProvider, type ModelProvider } from './providers/model.js';
 import { copyRunForReplay } from './record.js';
@@ -47,6 +47,7 @@ interface Options {
   maxPages?: number;
   browser?: boolean;
   record?: string;
+  model?: string;
 }
 
 class UsageError extends Error {}
@@ -119,6 +120,12 @@ async function execute(rawIdea: string, opts: Options, io: CliIo): Promise<numbe
   } catch (err) {
     return fail(EXIT.failed, err instanceof Error ? err.message : String(err));
   }
+  // --model wins over SBI_MODEL. An unknown model is a bad argument, found before any key is needed or call made.
+  const modelId = opts.model ?? cfg.model ?? DEFAULT_MODEL;
+  if (!KNOWN_MODELS.includes(modelId)) {
+    return fail(EXIT.badArguments, `unknown model "${modelId}". Use one of: ${KNOWN_MODELS.join(', ')}.`);
+  }
+  cfg = { ...cfg, model: modelId };
   const missing = missingKeys(cfg);
   if (missing.length > 0) {
     return fail(EXIT.missingKey, `${missing.join(' and ')} ${missing.length > 1 ? 'are' : 'is'} not set. Keys are read from the environment only (see .env.example).`);
@@ -213,6 +220,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     .option('--out <file>', 'write the markdown report to a file (with --json, the JSON goes to <file>.json)')
     .option('--max-pages <n>', 'most pages to open (default 40 for quick, 120 for full)', parseMaxPages)
     .option('--browser', 'retry pages that load with no text in a headless browser (needs the optional playwright package)', false)
+    .option('--model <id>', `the Claude model to run on: ${KNOWN_MODELS.join(', ')} (default ${DEFAULT_MODEL}, or SBI_MODEL)`)
     .addOption(new Option('--record <dir>', 'save the model replies, search hits and pages of this run for offline replay').hideHelp())
     .exitOverride()
     .configureOutput({ writeOut: io.stdout, writeErr: io.stderr })

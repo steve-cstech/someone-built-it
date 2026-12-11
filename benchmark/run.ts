@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util';
 import { loadConfig, USER_AGENT, type Config } from '../src/config.js';
 import { redactDeep, redactSecrets } from '../src/redact.js';
 import { defaultMaxPages, runPipeline as realRunPipeline, spentOf } from '../src/pipeline/run.js';
-import { createAnthropicProvider } from '../src/providers/anthropic.js';
+import { createAnthropicProvider, DEFAULT_MODEL, KNOWN_MODELS } from '../src/providers/anthropic.js';
 import { createBraveProvider } from '../src/providers/brave.js';
 import { createAppStoreSource } from '../src/sources/appstore.js';
 import { PageCache } from '../src/sources/cache.js';
@@ -26,6 +26,8 @@ export interface BenchOptions {
   trial: boolean;
   yes: boolean;
   depth: Depth;
+  /** The Claude model, when --model is given; otherwise SBI_MODEL, then the default. */
+  model?: string;
 }
 
 /** Bad arguments: exit code 2. */
@@ -43,7 +45,7 @@ const FETCH_MAX_BYTES = 5_000_000;
 export const EXIT = { ok: 0, failed: 1, badArguments: 2, missingKey: 3 } as const;
 
 export function parseBenchArgs(argv: string[]): BenchOptions {
-  let values: { split?: string; repeats?: string; label?: string; trial?: boolean; yes?: boolean; depth?: string };
+  let values: { split?: string; repeats?: string; label?: string; trial?: boolean; yes?: boolean; depth?: string; model?: string };
   try {
     ({ values } = parseArgs({
       args: argv,
@@ -54,6 +56,7 @@ export function parseBenchArgs(argv: string[]): BenchOptions {
         trial: { type: 'boolean' },
         yes: { type: 'boolean' },
         depth: { type: 'string' },
+        model: { type: 'string' },
       },
       allowPositionals: false,
     }));
@@ -68,7 +71,11 @@ export function parseBenchArgs(argv: string[]): BenchOptions {
   if (!SAFE_NAME.test(label)) throw new BenchUsageError('--label may hold only letters, digits, dots, dashes and underscores, and must start with a letter or digit');
   const depth = values.depth ?? 'quick';
   if (depth !== 'quick' && depth !== 'full') throw new BenchUsageError(`--depth must be quick or full (got "${depth}")`);
-  return { split, repeats: Number(repeatsText), label, trial: values.trial ?? false, yes: values.yes ?? false, depth };
+  const model = values.model;
+  if (model !== undefined && !KNOWN_MODELS.includes(model)) {
+    throw new BenchUsageError(`--model must be one of ${KNOWN_MODELS.join(', ')} (got "${model}")`);
+  }
+  return { split, repeats: Number(repeatsText), label, trial: values.trial ?? false, yes: values.yes ?? false, depth, model };
 }
 
 /**
@@ -139,7 +146,8 @@ class FailedSpend {
 }
 
 function commandFor(opts: BenchOptions, extra: string, script: string): string {
-  return `npx tsx ${script} --split ${opts.split} --repeats ${opts.repeats} --label ${opts.label} --depth ${opts.depth} ${extra}`;
+  const model = opts.model ? ` --model ${opts.model}` : '';
+  return `npx tsx ${script} --split ${opts.split} --repeats ${opts.repeats} --label ${opts.label} --depth ${opts.depth}${model} ${extra}`;
 }
 
 /** The stored copy: keys removed, and a run folder inside the working directory written relative to it so no home path is committed. */
@@ -308,10 +316,17 @@ async function main(): Promise<number> {
     opts = parseBenchArgs(process.argv.slice(2));
   } catch (err) {
     if (!(err instanceof BenchUsageError)) throw err;
-    io.stderr(`someone-built-it benchmark: ${err.message}\nusage: benchmark/run.ts [--split development|held-back] [--repeats n] [--label name] [--trial] [--yes] [--depth quick|full]\n`);
+    io.stderr(`someone-built-it benchmark: ${err.message}\nusage: benchmark/run.ts [--split development|held-back] [--repeats n] [--label name] [--trial] [--yes] [--depth quick|full] [--model ${KNOWN_MODELS.join('|')}]\n`);
     return EXIT.badArguments;
   }
-  const cfg = loadConfig();
+  const loaded = loadConfig();
+  const modelId = opts.model ?? loaded.model ?? DEFAULT_MODEL;
+  if (!KNOWN_MODELS.includes(modelId)) {
+    io.stderr(`someone-built-it benchmark: unknown model "${modelId}" (SBI_MODEL). Use one of: ${KNOWN_MODELS.join(', ')}.\n`);
+    return EXIT.badArguments;
+  }
+  const cfg: Config = { ...loaded, model: modelId };
+  io.stdout(`Model: ${modelId}\n`);
   const needsRun = opts.trial || opts.yes;
   if (needsRun) {
     const missing = [cfg.anthropicKey ? '' : 'ANTHROPIC_API_KEY', cfg.braveKey ? '' : 'BRAVE_SEARCH_API_KEY'].filter(Boolean);
