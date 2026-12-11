@@ -10,6 +10,11 @@ const pkg = JSON.parse(readFileSync(packagePath('package.json'), 'utf8')) as { v
 /** Sent with every page and robots.txt request, so site owners can see who is asking and where to read about it. */
 export const USER_AGENT = `someone-built-it/${pkg.version} (+${pkg.homepage})`;
 
+/** The classify step sends at most this many characters of a page to the model, which bounds the cost of one call. */
+export const CLASSIFY_PAGE_CHARS = 20_000;
+/** ...and at most this many of the page's links, which the model needs to name other products with an address. */
+export const CLASSIFY_MAX_LINKS = 200;
+
 export interface Config {
   anthropicKey: string;
   braveKey: string;
