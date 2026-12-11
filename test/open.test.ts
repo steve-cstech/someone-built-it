@@ -47,6 +47,25 @@ describe('toCandidates', () => {
     expect(c?.url).toBe('https://a.com/pricing');
   });
 
+  it('does not name a shared-host candidate after the host (a GitHub repo, a Reddit thread, a Google Play page)', () => {
+    const candidates = toCandidates([
+      hit('https://github.com/foo/bar', { title: 'foo/bar: A todo app · GitHub' }),
+      hit('https://www.reddit.com/r/todo/comments/abc/best_todo_app/', { title: 'Best todo app? : r/todo - Reddit' }),
+      hit('https://play.google.com/store/apps/details?id=com.foo.app', { title: 'Foo - Apps on Google Play' }),
+    ]);
+    expect(candidates.map((c) => c.key.split(':')[0]).sort()).toEqual(['github', 'play', 'url']);
+    const names = Object.fromEntries(candidates.map((c) => [c.key.split(':')[0], c.name]));
+    expect(names.github).toBe('foo/bar');
+    expect(names.play).toBe('Foo');
+    expect(names.url).toBe('Best todo app?');
+    for (const c of candidates) expect(['GitHub', 'Reddit', 'Apps on Google Play']).not.toContain(c.name);
+  });
+
+  it('still names a product domain after the title segment that matches the domain', () => {
+    const [c] = toCandidates([hit('https://www.acmeinvoice.com/', { title: 'The easiest billing - AcmeInvoice' })]);
+    expect(c?.name).toBe('AcmeInvoice');
+  });
+
   it('gives two App Store hits for different apps two candidates, keyed by store id', () => {
     const candidates = toCandidates([
       hit('https://apps.apple.com/gb/app/alpha/id111', { source: 'appstore', title: 'Alpha', appStoreId: '111' }),

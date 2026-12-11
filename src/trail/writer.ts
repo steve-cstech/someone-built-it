@@ -78,9 +78,9 @@ export class TrailWriter {
     this.append('queries.jsonl', q);
   }
 
-  /** One line per search call, so a query that found nothing is still on record. */
-  hits(source: SourceId, query: string, hits: SearchHit[]): void {
-    this.append('hits.jsonl', { source, query, hits });
+  /** One line per search call, so a query that found nothing is still on record; a call that failed carries its `error`. */
+  hits(source: SourceId, query: string, hits: SearchHit[], error?: string): void {
+    this.append('hits.jsonl', { source, query, hits, ...(error ? { error } : {}) });
   }
 
   page(p: OpenedPage): void {

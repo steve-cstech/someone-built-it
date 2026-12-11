@@ -50,7 +50,7 @@ export async function searchAll(queries: Query[], country: Country, sources: Sou
     const reply = replies[i];
     if (!reply) return;
     hits.push(...reply.hits);
-    for (const entry of reply.perQuery) trail.hits(source.id, entry.query, entry.hits);
+    for (const entry of reply.perQuery) trail.hits(source.id, entry.query, entry.hits, entry.error);
     callsBySource[source.id] = (callsBySource[source.id] ?? 0) + reply.calls;
     if (BILLED_SOURCES.has(source.id)) searchCalls += reply.calls;
     if (reply.unavailable) {

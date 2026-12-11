@@ -38,7 +38,11 @@ function titleSegments(title: string): string[] {
     .filter(Boolean);
 }
 
-/** The product name from a page title: the segment that matches the domain, else the first segment, else the domain. */
+/**
+ * The product name from a page title. For a product's own domain, the segment that matches the domain, else the
+ * first segment, else the domain. For a shared host (GitHub, Reddit, Google Play, YouTube) the host's name is
+ * never the product, so the first segment of the title is used (for a GitHub repo, `owner/repo`).
+ */
 function nameFor(hits: SearchHit[], chosen: SearchHit, key: string): string {
   if (key.startsWith('appstore:')) {
     const store = hits.find((h) => h.source === 'appstore' && h.title.trim());
@@ -51,7 +55,7 @@ function nameFor(hits: SearchHit[], chosen: SearchHit, key: string): string {
   for (const h of ordered) {
     const segments = titleSegments(h.title);
     firstSegment ??= segments[0];
-    if (label.length < 3) continue;
+    if (!key.startsWith('domain:') || label.length < 3) continue;
     const match = segments.find((s) => {
       const n = normaliseName(s);
       return n.includes(label) || (n.length >= 3 && label.includes(n));

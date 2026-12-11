@@ -77,6 +77,26 @@ describe('searchAll', () => {
     expect(result.hits).toHaveLength(1);
   });
 
+  it('records a failed query in the trail with its error, apart from a query that found nothing', async () => {
+    const flaky: Source = {
+      id: 'web',
+      main: true,
+      async search(queries) {
+        const perQuery = queries.map((query) =>
+          query.text === 'bad' ? { query: query.text, hits: [], error: 'HTTP 500 from provider' } : { query: query.text, hits: [] },
+        );
+        return { hits: [], calls: queries.length, perQuery, unavailable: 'web: 1 of 2 searches failed (HTTP 500 from provider)' };
+      },
+    };
+    await searchAll([q('bad'), q('empty')], 'gb', [flaky], trail);
+    const entries = trailLines('hits.jsonl');
+    const bad = entries.find((e) => e.query === 'bad');
+    const empty = entries.find((e) => e.query === 'empty');
+    expect(bad?.error).toBe('HTTP 500 from provider');
+    expect(bad?.hits).toEqual([]);
+    expect(empty).not.toHaveProperty('error');
+  });
+
   it('counts only the search provider calls that are billed (the web source), and reports calls per source', async () => {
     const web = fakeSource('web', {});
     const store = fakeSource('appstore', {});
