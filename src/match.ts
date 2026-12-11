@@ -25,6 +25,12 @@ const GITHUB_RESERVED: ReadonlySet<string> = new Set([
 
 const TRACKING_PARAMS = new Set(['ref', 'gclid', 'fbclid']);
 
+/** A query parameter that only tracks where a visitor came from, so it never makes a different page. */
+export function isTrackingParam(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower.startsWith('utm_') || TRACKING_PARAMS.has(lower);
+}
+
 function parse(url: string): URL | undefined {
   const trimmed = url.trim();
   // A scheme with no "//" that is not a port, such as mailto:a@b.com, is not a web address.
@@ -48,7 +54,7 @@ export function normaliseUrl(url: string): string {
   const port = u.port ? `:${u.port}` : '';
   const path = u.pathname.replace(/\/+$/, '');
   const params = [...u.searchParams.entries()]
-    .filter(([k]) => !k.toLowerCase().startsWith('utm_') && !TRACKING_PARAMS.has(k.toLowerCase()))
+    .filter(([k]) => !isTrackingParam(k))
     .sort(([ak, av], [bk, bv]) => (ak === bk ? (av < bv ? -1 : av > bv ? 1 : 0) : ak < bk ? -1 : 1));
   const query = params.length
     ? `?${params.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&')}`

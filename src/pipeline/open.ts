@@ -1,0 +1,187 @@
+import { mapLimit } from '../limit.js';
+import { isTrackingParam, normaliseDomain, normaliseName, normaliseUrl, rivalKey, storeIds } from '../match.js';
+import type { TrailWriter } from '../trail/writer.js';
+import type { Candidate, OpenedPage, SearchHit, Unchecked } from '../types.js';
+
+/** At most this many pages in flight, and at least this long between two requests to one host (spec: quick targets about 2 minutes). */
+export const OPEN_CONCURRENCY = 6;
+export const MIN_HOST_GAP_MS = 1000;
+
+const PRODUCT_PATHS: ReadonlySet<string> = new Set(['', '/pricing', '/features', '/plans']);
+const TITLE_SEPARATORS = /\s+[-–—|·•]\s+|\s*[|–—]\s*|:\s+/;
+
+/** The address as the search provider gave it, minus tracking parameters and the fragment. */
+function cleanUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    for (const name of [...u.searchParams.keys()]) if (isTrackingParam(name)) u.searchParams.delete(name);
+    u.hash = '';
+    return u.href;
+  } catch {
+    return url;
+  }
+}
+
+/** True for a site's root or its /pricing, /features or /plans page: where a product describes itself. */
+function isProductLike(url: string): boolean {
+  try {
+    return PRODUCT_PATHS.has(new URL(normaliseUrl(url)).pathname.replace(/\/+$/, ''));
+  } catch {
+    return false;
+  }
+}
+
+function titleSegments(title: string): string[] {
+  return title
+    .split(TITLE_SEPARATORS)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** The product name from a page title: the segment that matches the domain, else the first segment, else the domain. */
+function nameFor(hits: SearchHit[], chosen: SearchHit, key: string): string {
+  if (key.startsWith('appstore:')) {
+    const store = hits.find((h) => h.source === 'appstore' && h.title.trim());
+    if (store) return store.title.trim();
+  }
+  const host = normaliseDomain(chosen.url);
+  const label = normaliseName(host.split('.')[0] ?? '');
+  const ordered = [chosen, ...hits.filter((h) => h !== chosen)];
+  let firstSegment: string | undefined;
+  for (const h of ordered) {
+    const segments = titleSegments(h.title);
+    firstSegment ??= segments[0];
+    if (label.length < 3) continue;
+    const match = segments.find((s) => {
+      const n = normaliseName(s);
+      return n.includes(label) || (n.length >= 3 && label.includes(n));
+    });
+    if (match) return match;
+  }
+  return firstSegment ?? host;
+}
+
+function rank(key: string, chosenUrl: string): number {
+  if (key.startsWith('appstore:')) return 1;
+  if (key.startsWith('domain:')) return isProductLike(chosenUrl) ? 2 : 3;
+  return 4;
+}
+
+/**
+ * One candidate per product. Hits are keyed with `rivalKey`, so `www.`, a trailing slash, `utm_*` and
+ * http against https collapse (Review Focus 2) while a shared host (Reddit, YouTube, news) never merges
+ * different pages. Order: (1) App Store, (2) web hits on a product-like page, (3) other web hits on a
+ * product's own domain, (4) shared-host hits; first-seen order within a group.
+ */
+export function toCandidates(hits: SearchHit[]): Candidate[] {
+  const groups = new Map<string, SearchHit[]>();
+  for (const hit of hits) {
+    const key = rivalKey({ url: hit.url, name: hit.title, appStoreId: hit.appStoreId });
+    const group = groups.get(key);
+    if (group) group.push(hit);
+    else groups.set(key, [hit]);
+  }
+
+  const ranked = [...groups.entries()].map(([key, group], order) => {
+    const first = group[0] as SearchHit;
+    const chosen = key.startsWith('domain:')
+      ? (group.find((h) => isProductLike(h.url)) ?? first)
+      : (group.find((h) => h.source === 'appstore') ?? first);
+    const url = cleanUrl(chosen.url);
+    const appStoreId = group.find((h) => h.appStoreId)?.appStoreId ?? group.map((h) => storeIds(h.url).appStoreId).find(Boolean);
+    const candidate: Candidate = {
+      key,
+      name: nameFor(group, chosen, key),
+      url,
+      firstFoundIn: { source: first.source, query: first.query },
+      ...(appStoreId ? { appStoreId } : {}),
+    };
+    return { candidate, rank: rank(key, url), order };
+  });
+
+  return ranked.sort((a, b) => a.rank - b.rank || a.order - b.order).map((r) => r.candidate);
+}
+
+export interface OpenOptions {
+  /** The run's cap on fetch attempts. */
+  maxPages: number;
+  /** Fetch attempts already made this run, which count against the cap. */
+  fetchAttemptsSoFar: number;
+  fetch: (url: string) => Promise<OpenedPage>;
+  trail: TrailWriter;
+}
+
+export interface OpenResult {
+  opened: { candidate: Candidate; page: OpenedPage }[];
+  unchecked: Unchecked[];
+  fetchAttempts: number;
+  cappedAt?: number;
+}
+
+function describe(candidate: Candidate): string {
+  return `${candidate.name} (${candidate.url})`;
+}
+
+function failedReason(page: OpenedPage): string {
+  return page.status === -1 ? 'not opened: robots.txt disallows it' : `page returned empty or failed to load (status ${page.status})`;
+}
+
+function failedPage(url: string): OpenedPage {
+  return { url, finalUrl: url, status: 0, title: '', text: '', links: [], fetchedAt: new Date().toISOString(), fromCache: false, empty: true };
+}
+
+/**
+ * Opens the candidates in priority order, up to the cap. The ones to open are chosen before any fetch starts,
+ * so which pages are opened never depends on which request finishes first. A page that is empty, failed or
+ * blocked by robots.txt is `unchecked`, never `opened`, so it cannot back a row in the report.
+ */
+export async function openCandidates(candidates: Candidate[], opts: OpenOptions): Promise<OpenResult> {
+  const budget = Math.max(0, opts.maxPages - opts.fetchAttemptsSoFar);
+  const chosen = candidates.slice(0, budget);
+  const skipped = candidates.slice(budget);
+
+  const unchecked: Unchecked[] = [];
+  const opened: OpenResult['opened'] = [];
+
+  const pages = await mapLimit(
+    chosen,
+    async (candidate) => {
+      let page: OpenedPage;
+      try {
+        page = await opts.fetch(candidate.url);
+      } catch {
+        // fetchPage never throws; a replacement fetch that does is treated as a network failure.
+        page = failedPage(candidate.url);
+      }
+      opts.trail.page(page);
+      return page;
+    },
+    { concurrency: OPEN_CONCURRENCY, hostOf: (c) => normaliseDomain(c.url), minHostGapMs: MIN_HOST_GAP_MS },
+  );
+
+  chosen.forEach((candidate, i) => {
+    const page = pages[i] as OpenedPage;
+    const base = { key: candidate.key, status: page.status, fromCache: page.fromCache };
+    if (page.empty) {
+      const reason = failedReason(page);
+      unchecked.push({ what: describe(candidate), reason });
+      opts.trail.decision('open', candidate.url, { ...base, outcome: 'unchecked', reason });
+    } else {
+      opened.push({ candidate, page });
+      opts.trail.decision('open', candidate.url, { ...base, outcome: 'opened' });
+    }
+  });
+
+  for (const candidate of skipped) {
+    const reason = 'not opened: --max-pages cap reached';
+    unchecked.push({ what: describe(candidate), reason });
+    opts.trail.decision('open', candidate.url, { key: candidate.key, outcome: 'unchecked', reason });
+  }
+
+  return {
+    opened,
+    unchecked,
+    fetchAttempts: chosen.length,
+    ...(skipped.length > 0 ? { cappedAt: opts.maxPages } : {}),
+  };
+}
