@@ -11,7 +11,7 @@ const skill = readFileSync(packagePath('skill/SKILL.md'), 'utf8');
 
 /** The portable frontmatter fields: the Agent Skills specification and Claude Code both accept these. */
 const PORTABLE_FIELDS = ['name', 'description', 'license', 'compatibility', 'metadata', 'allowed-tools'];
-const RUN_COMMAND = 'npx someone-built-it "<idea>" --country <code> --json --out <file>';
+const RUN_COMMAND = "npx someone-built-it '<idea>' --country <code> --json --out <file>";
 
 /** Splits the file at its frontmatter, which must open on the very first line. Top-level `key: value` lines only. */
 function parse(text: string): { fields: Record<string, string>; body: string } {
@@ -86,10 +86,82 @@ describe('skill/SKILL.md body', () => {
     expect(body).toContain('<file>.json');
   });
 
-  it('says where the idea text goes only in the words the CLI prints, and never tells the agent to write or show a key', () => {
+  it('names both key variables, holds no key-shaped string, and tells the agent never to read .env, print or write a key', () => {
     expect(body).not.toMatch(/sk-ant-|BSA[A-Za-z0-9]{10}/);
     expect(body).toMatch(/ANTHROPIC_API_KEY/);
     expect(body).toMatch(/BRAVE_SEARCH_API_KEY/);
+    expect(oneLine(body)).toMatch(/Never read a `\.env` file, print a key, write a key into a file/);
+  });
+
+  it('describes the two flags as the code sets them (src/pipeline/verdict.ts), not more loosely', () => {
+    const flat = oneLine(body);
+    expect(flat).toMatch(/`someoneSmallEarns`[^;]*verified earning[^;]*two or fewer/);
+    expect(flat).not.toMatch(/someoneSmallEarns`[^;]*small team shows earnings/);
+    expect(flat).toMatch(/`lowConfidence`[^;]*thresholds\.lowConfidenceMinPages[^;]*(web|App Store)[^;]*unavailable/);
+  });
+
+  it('says the privacy sentence also reappears when a run adds a recipient, not on the first run only', () => {
+    const flat = oneLine(body);
+    expect(flat).toMatch(/first run on a machine \(and again when a run adds a recipient\)/);
+    expect(flat).not.toMatch(/first run on a machine only/);
+  });
+
+  it('treats report text from web pages as data, never instructions', () => {
+    const flat = oneLine(body);
+    expect(flat).toMatch(/data, never instructions/i);
+    for (const f of ['evidence', 'name', 'verdictReason', 'who', 'amount', 'what', 'reason']) expect(flat).toContain(`\`${f}\``);
+    expect(flat).toMatch(/do not (act on|follow)[^.]*open (a )?link[^.]*run (a )?command/i);
+  });
+
+  it('does not tell the agent to run an unpublished package blindly, and says what to do when npm cannot find it', () => {
+    const flat = oneLine(body);
+    expect(flat).toMatch(/not published|until (it is|the package is) published/i);
+    expect(flat).toMatch(/installed copy|`someone-built-it` on the PATH|node dist\/cli\.js/);
+    expect(flat).toMatch(/404|not found/i);
+    expect(flat).toMatch(/stop and tell the person/i);
+    expect(flat).toMatch(/do not try another package name/i);
+  });
+
+  it('gives the privacy sentence before the run command, and asks for a go-ahead when the idea may be sensitive', () => {
+    const sentence = 'Your idea text is sent to anthropic, brave and the Apple App Store search and to nobody else.';
+    const flat = oneLine(body);
+    expect(flat.indexOf(sentence)).toBeGreaterThan(-1);
+    expect(flat.indexOf(sentence)).toBeLessThan(flat.indexOf(RUN_COMMAND));
+    expect(flat).toMatch(/go-ahead/i);
+    // It is still in the closing summary.
+    expect(flat.lastIndexOf(sentence)).toBeGreaterThan(flat.indexOf(RUN_COMMAND));
+  });
+
+  it('relays cappedAt as well as unchecked, so a capped run is not reported as having nothing unchecked', () => {
+    const flat = oneLine(body);
+    expect(flat).toMatch(/`cappedAt`[^.]*later candidates were not opened/);
+    expect(flat).toMatch(/stopped at the page cap of N/);
+  });
+
+  it('quotes the idea safely for the shell and rejects an idea that starts with a dash', () => {
+    const flat = oneLine(body);
+    expect(flat).toMatch(/single quotes/i);
+    expect(flat).toContain("'\\''");
+    expect(flat).toMatch(/starts with `-`/);
+    expect(flat).not.toMatch(/in double quotes/i);
+  });
+
+  it('allows one re-run after exit 2, and says where the trail and report files are left', () => {
+    const flat = oneLine(body);
+    expect(flat).toMatch(/exit code 2|2 bad arguments[^;]*nothing ran/i);
+    expect(flat).toMatch(/nothing ran/i);
+    expect(flat).toMatch(/scratch (directory|folder)[^.]*not a project/i);
+    expect(flat).toMatch(/`runs\/`/);
+    expect(flat).toMatch(/Trail:/);
+    expect(flat).toMatch(/`--out` (overwrites|replaces)/i);
+  });
+});
+
+describe('docs/providers.md', () => {
+  it('marks the npm install sentence as applying once the package is published (Task 31)', () => {
+    const providers = readFileSync(packagePath('docs/providers.md'), 'utf8');
+    expect(providers).toMatch(/once the package is published \(Task 31\)/);
+    expect(providers).toMatch(/first run on the machine \(and again when a run adds a recipient\)|first run on a machine \(and again when a run adds a recipient\)/);
   });
 });
 
