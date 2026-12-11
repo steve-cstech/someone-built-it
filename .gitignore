@@ -9,3 +9,4 @@ benchmark/proposed.jsonl
 
 # spec source document
 Spec *.pdf
+benchmark/review/
