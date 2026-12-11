@@ -9,7 +9,7 @@
 
 It's a TypeScript command-line tool and an agent skill, built around one rule: **an AI research agent should not be able to make things up.** That rule is enforced in code, not in a prompt.
 
-> **Status, December 2026:** works end to end on real searches. The 79-idea accuracy benchmark is being built, so there is no published score yet. Not on npm yet.
+> **Status, December 2026:** works end to end on real searches. Not on npm yet.
 
 ## What a run looks like
 
@@ -83,22 +83,6 @@ flowchart LR
 - **The verdict is plain rules, not model judgement.** CROWDED means 5 or more direct rivals, or a free direct rival with 10,000 or more ratings. The thresholds live in [`verdict.config.json`](verdict.config.json) and are printed in every report.
 - **What counts as a direct rival** is written down in [`docs/rival-rule.md`](docs/rival-rule.md), and that file is the classify prompt: same job, same audience, and live in the chosen country.
 
-## How it will be measured
-
-A tool like this is only worth something if you know how often it's right. The benchmark is part of the repo.
-
-- **Test set:** 79 real app ideas, each with known rivals. It is split with a fixed seed into **50 development ideas** and **29 held back**. The held-back ideas are scored once, at release, and never used to tune prompts or rules. A check on 11 Dec 2026 found none of the held-back idea sentences in the source, the tests or the docs. An automated version is planned before release.
-- **Metrics:**
-  - **recall:** the share of known rivals found;
-  - **hit rate:** the share of ideas where at least one known rival is found;
-  - **link validity:** the share of cited pages that still load and still contain the quoted sentence.
-  
-  Each idea is run 3 times, and the score gives the low, middle and high of those runs.
-- **Baseline:** the same ideas sent to a plain model with web search. A careful pipeline has to beat that baseline to justify itself.
-- **Costs stated up front:** before any benchmark run, a 5-idea trial measures the cost, and the full run refuses to start without an explicit yes.
-
-The score table will go here, dated, with failures included.
-
 ## Engineering notes
 
 - **1,096 tests** run offline on every push (lint, type-check, tests and build in [CI](.github/workflows/ci.yml)). Pipeline tests replay saved search results and pages, so the suite costs nothing to run.
@@ -107,6 +91,7 @@ The score table will go here, dated, with failures included.
 - **Optional headless browser** for pages that load empty. Chromium runs behind a proxy that can't resolve and a host-resolver rule that blocks everything, so every request goes through the same guard.
 - **A polite crawler.** It follows robots.txt as RFC 9309 sets out (a site whose robots.txt errors or can't be reached is skipped), names itself in its User-Agent, caches pages for 24 hours, keeps at most 6 requests in flight, and waits at least 1 second between requests to the same host.
 - **No secrets in the trail.** Key values are redacted from everything the trail writes.
+- **Measurement tooling is built but has not been run.** `benchmark/` holds a runner, a scorer (recall, hit rate, link validity) and a plain model-with-web-search baseline. They are tested offline, but there is no published score.
 - **Provider facts are looked up, not assumed.** Prices, rate limits and API behaviour are recorded with their dates in [`docs/providers.md`](docs/providers.md), with what is still unverified marked as such.
 
 ## Run it from source
@@ -136,10 +121,11 @@ mkdir -p ~/.claude/skills && cp -R skill ~/.claude/skills/someone-built-it
 ## What it can't do
 
 - **Google Play has no official search,** so Play pages are opened only when the web links to them. Every report says so.
-- **UK and English by default.** Other countries work with `--country`, but the test set is UK-focused.
+- **UK and English by default.** Other countries work with `--country`, but it has only been tried on UK ideas.
 - **Results go stale.** A report is a snapshot, dated.
 - **It finds what exists. It doesn't judge whether your idea is good.**
-- **Judgement varies by model.** In the run above, Haiku counted a printable inspection template as a direct rival. Comparing models on the benchmark is part of the plan.
+- **Judgement varies by model.** In the run above, Haiku counted a printable inspection template as a direct rival.
+- **No accuracy score.** It has been tried on real searches, but how often it misses a rival has not been measured.
 
 ## Licence
 

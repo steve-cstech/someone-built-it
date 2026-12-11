@@ -64,24 +64,24 @@ A free app that sells in-app purchases is still free by this definition if its m
 
 ## Worked examples
 
-Each example gives the idea, the candidate, the page sentence used, and the label. Every example comes from a development case. None comes from the held-back set.
+Each example gives the idea, the candidate, the page sentence used, and the label. Every example comes from a real run.
 
 ### Direct
 
-TO FILL IN with a development case.
+TO FILL IN from a real run.
 
 ### Partial because of audience
 
-TO FILL IN with a development case.
+TO FILL IN from a real run.
 
 ### Not relevant
 
-TO FILL IN with a development case.
+TO FILL IN from a real run.
 
 ### Live but not in the country
 
-TO FILL IN with a development case.
+TO FILL IN from a real run.
 
 ### Store app judged by its store page
 
-TO FILL IN with a development case.
+TO FILL IN from a real run.

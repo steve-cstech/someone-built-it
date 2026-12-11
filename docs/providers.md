@@ -16,7 +16,7 @@ Sources (fetched 2026-12-10):
 - Model id: `claude-opus-5-5` (Claude Opus 5.5). The models overview says: "If you're unsure which model to use, start with Claude Opus 5.5 for most workloads." Same id on the Claude API; no date suffix.
 - Chosen as `DEFAULT_MODEL` in `src/providers/anthropic.ts`.
 - Context 1M tokens, max output 128K tokens. Thinking is always on (adaptive); `thinking: {type: "disabled"}` returns a 400. Default effort is `medium`. Forced `tool_choice` (`any` / `tool`) returns a 400 on this model, which is why the structured-output route below is used rather than a forced tool call.
-- Cheaper models listed on the same page, for a later cost decision (not chosen): `claude-sonnet-5-5` $2 / $10 per MTok, `claude-haiku-5-5` $0.10 / $0.50 per MTok (up to 100K-token prompts). Whether they classify as well as Opus 5.5 is unverified; the benchmark is where that would be measured.
+- Cheaper models listed on the same page, for a later cost decision (not chosen): `claude-sonnet-5-5` $2 / $10 per MTok, `claude-haiku-5-5` $0.10 / $0.50 per MTok (up to 100K-token prompts). Whether they classify as well as Opus 5.5 is unverified.
 
 ### Prices (USD per million tokens, standard Claude API, base rates)
 
