@@ -9,11 +9,15 @@
 
 It's a TypeScript command-line tool and an agent skill, built around one rule: **an AI research agent should not be able to make things up.** That rule is enforced in code, not in a prompt.
 
-> **Status, December 2026:** works end to end on real searches. Not on npm yet.
+> **Status, December 2026:** works end to end on real searches. Not published to npm: run it from source.
 
 ## What a run looks like
 
-A real run (11 Dec 2026, on Claude Haiku 5.5: 91 seconds, $0.11 for the model and search together), trimmed:
+![A real run in the terminal: the command, its progress lines, the CROWDED verdict and the first 12 direct rivals with their prices](docs/demo.gif)
+
+Recorded from a real run on 11 Dec 2026 (Claude Haiku 5.5: 89 seconds, $0.117). The pauses between progress lines are shortened in the recording, and paths are shown relative to the repository.
+
+Another real run (11 Dec 2026, on Claude Haiku 5.5: 91 seconds, $0.11 for the model and search together), trimmed:
 
 ```text
 # Has someone built it? A web app that helps hobby beekeepers in the UK log hive inspections
