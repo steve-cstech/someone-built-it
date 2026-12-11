@@ -15,7 +15,7 @@ It's a TypeScript command-line tool and an agent skill, built around one rule: *
 
 ![A real run in the terminal: the command, its progress lines, the CROWDED verdict and the first 12 direct rivals with their prices](docs/demo.gif)
 
-Recorded from a real run on 11 Dec 2026 (Claude Haiku 5.5: 89 seconds, $0.117). The pauses between progress lines are shortened in the recording, and paths are shown relative to the repository.
+Recorded from a real run on 11 Dec 2026 (Claude Haiku 5.5: 90 seconds, $0.115). It was a first run on a fresh cache, so the privacy notice shows. The pauses between progress lines are shortened in the recording, and paths are shown relative to the repository.
 
 Another real run (11 Dec 2026, on Claude Haiku 5.5: 91 seconds, $0.11 for the model and search together), trimmed:
 
