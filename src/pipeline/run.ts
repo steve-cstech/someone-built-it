@@ -18,15 +18,19 @@ import type {
   OpenedPage,
   RunResult,
   Rival,
+  Query,
   Thresholds,
   Unchecked,
 } from '../types.js';
 import { classify, type ClassifyResult } from './classify.js';
 import { hostRefusal } from '../sources/netguard.js';
 import { addRefused, openCandidates, OPEN_CONCURRENCY, toCandidates } from './open.js';
-import { writeQueries } from './queries.js';
+import { broadenQueries, writeQueries } from './queries.js';
 import { searchAll } from './search.js';
 import { understand } from './understand.js';
+
+/** What the report's "What I could not check" calls a retry that did not run. */
+const BROADENED_RETRY = 'broadened retry';
 
 /** Spec: --max-pages is 40 for quick and 120 for full. */
 export function defaultMaxPages(depth: Depth): number {
@@ -161,7 +165,9 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
 
   say(`Searching (${queries.length} queries, ${opts.sources.length} sources)`);
   const searched = await searchAll(queries, opts.country, opts.sources, trail);
-  searchSpend.usd = searched.searchCalls * opts.searchProvider.usdPerCall;
+  let searchCalls = searched.searchCalls;
+  searchSpend.usd = searchCalls * opts.searchProvider.usdPerCall;
+  const sourcesUnavailable = [...searched.unavailable];
   const unchecked: Unchecked[] = [];
   const candidates = toCandidates(searched.hits, trail, unchecked);
   say(`Found ${candidates.length} candidate products`);
@@ -255,6 +261,7 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
   }
 
   let cappedAt = first.cappedAt;
+  let fetchAttempts = first.fetchAttempts;
   if (discovered.length > 0) {
     say(`Opening ${discovered.length} products named on those pages`);
     const second = await openCandidates(discovered, {
@@ -266,7 +273,53 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
     unchecked.push(...second.unchecked);
     opened.push(...second.opened);
     cappedAt ??= second.cappedAt;
+    fetchAttempts += second.fetchAttempts;
     await judge(second.opened);
+  }
+
+  // The broadened retry: with no direct rival so far, shorter queries go to every source once, and what is new is
+  // opened and judged within the same cap. A failure here is reported, never allowed to throw away the first pass.
+  let broadenedRetryRan = false;
+  if (!rivals.some((r) => r.label === 'direct')) {
+    if (fetchAttempts >= maxPages) {
+      trail.decision('broadened-retry', 'skipped', { outcome: 'skipped', reason: 'page cap already reached' });
+      unchecked.push({ what: BROADENED_RETRY, reason: 'not run: --max-pages cap already reached' });
+    } else {
+      say('No direct rival yet, trying broader searches');
+      let broad: Query[] | undefined;
+      try {
+        broad = await broadenQueries(idea, model);
+      } catch (err) {
+        if (isFatalModelError(err)) throw err;
+        const reason = failureReason(err, opts.secrets);
+        trail.decision('broadened-retry', 'queries', { outcome: 'failed', reason });
+        unchecked.push({ what: BROADENED_RETRY, reason });
+      }
+      if (broad) {
+        broadenedRetryRan = true;
+        const wide = await searchAll(broad, opts.country, opts.sources, trail);
+        searchCalls += wide.searchCalls;
+        searchSpend.usd = searchCalls * opts.searchProvider.usdPerCall;
+        for (const entry of wide.unavailable) {
+          // One line per source: the same source failing again is not a second unavailable source.
+          const id = entry.split(':')[0];
+          if (!sourcesUnavailable.some((u) => u.split(':')[0] === id)) sourcesUnavailable.push(entry);
+        }
+        const fresh = toCandidates(wide.hits, trail, unchecked).filter((c) => !known.has(c.key));
+        for (const c of fresh) known.add(c.key);
+        trail.decision('broadened-retry', 'ran', {
+          queries: broad.map((q) => q.text),
+          hits: wide.hits.length,
+          newCandidates: fresh.length,
+        });
+        say(`Opening ${fresh.length} new candidates from the broader searches`);
+        const third = await openCandidates(fresh, { maxPages, fetchAttemptsSoFar: fetchAttempts, fetch: opts.fetch, trail });
+        unchecked.push(...third.unchecked);
+        opened.push(...third.opened);
+        cappedAt ??= third.cappedAt;
+        await judge(third.opened);
+      }
+    }
   }
 
   const openedUrls = new Set<string>();
@@ -284,7 +337,8 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
     rivals,
     earnings: [],
     unchecked,
-    sourcesUnavailable: searched.unavailable,
+    sourcesUnavailable,
+    broadenedRetry: broadenedRetryRan,
     openedUrls,
     pagesOpened: opened.length,
     ...(cappedAt !== undefined ? { cappedAt } : {}),
@@ -305,7 +359,7 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
       modelUsd: modelCost,
       searchUsd: searchCost,
       usd: modelCost + searchCost,
-      searchCalls: searched.searchCalls,
+      searchCalls,
       seconds: (Date.now() - started) / 1000,
     },
   };

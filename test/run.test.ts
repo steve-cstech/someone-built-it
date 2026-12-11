@@ -192,24 +192,40 @@ interface World {
   /** Called for each classify request before it is answered; may throw. */
   onClassify?: (finalUrl: string) => ModelUsage | undefined;
   usdPerModelCall?: number;
+  /** The broadened retry: the queries the model proposes, and what the web search finds for them. */
+  broaden?: { queries: string[]; hits: SearchHit[]; fail?: Error };
 }
 
-function buildWorld(world: World): { opts: RunOptions; fetched: string[] } {
+function buildWorld(world: World): { opts: RunOptions; fetched: string[]; labels: string[]; searched: string[] } {
   const mini = loadReplay('mini');
+  const searched: string[] = [];
   const searchProvider = {
     name: 'fake',
     usdPerCall: 0,
     ...(() => {
-      const fake = new FakeSearchProvider(new Map([[WORLD_QUERY, world.hits]]));
-      return { search: fake.search.bind(fake) };
+      const replies = new Map<string, SearchHit[]>([[WORLD_QUERY, world.hits]]);
+      for (const text of world.broaden?.queries ?? []) replies.set(text, world.broaden?.hits.map((h) => ({ ...h, query: text })) ?? []);
+      const fake = new FakeSearchProvider(replies);
+      return {
+        search: (q: string, o: Parameters<typeof fake.search>[1]) => {
+          searched.push(q);
+          return fake.search(q, o);
+        },
+      };
     })(),
   };
+  const labels: string[] = [];
   const fetched: string[] = [];
   const usd = world.usdPerModelCall ?? 0;
   const model: ModelProvider = {
     name: 'fake',
     model: 'fake-model',
     async complete<T>(req: CompleteRequest<T>): Promise<{ value: T; usage: ModelUsage }> {
+      labels.push(req.label);
+      if (req.label === 'broaden-queries' && world.broaden) {
+        if (world.broaden.fail) throw world.broaden.fail;
+        return { value: req.schema.parse({ queries: world.broaden.queries }), usage: { inputTokens: 1, outputTokens: 1, usd } };
+      }
       if (req.label !== 'classify') {
         const out = await mini.model.complete(req);
         return { value: out.value, usage: { inputTokens: 1, outputTokens: 1, usd } };
@@ -236,7 +252,7 @@ function buildWorld(world: World): { opts: RunOptions; fetched: string[] } {
     secrets: [],
     thresholds: THRESHOLDS,
   };
-  return { opts, fetched };
+  return { opts, fetched, labels, searched };
 }
 
 const BED_TEXT = 'BedSwap lets allotment holders swap spare seedlings with neighbours. Sign up free.';
@@ -478,5 +494,138 @@ describe('toRival', () => {
 
   it('refuses a not-relevant classification', () => {
     expect(() => toRival(candidate, page(), cls('not-relevant'))).toThrow(/not-relevant/);
+  });
+});
+
+describe('runPipeline broadened retry', () => {
+  const OLD = 'https://oldtool.example/';
+  const NEW = 'https://widetool.example/';
+  const oldText = 'OldTool schedules servicing for commercial bike fleets only. Trade accounts only.';
+  const newText = 'WideTool lets cyclists book repair slots at local bike workshops. Free to join.';
+  const partialReply = { sameJob: true, sameAudience: false, liveInCountry: true, evidence: oldText, namedProducts: [] };
+  const BROAD = ['bike repair booking', 'book a bike service online'];
+  const broaden = { queries: BROAD, hits: [worldHit(NEW, 'WideTool')] };
+  const readDecisions = (runDir: string) =>
+    readFileSync(join(runDir, 'decisions.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { step: string; subject?: string; data?: Record<string, unknown> });
+
+  const base = (over: Partial<World> = {}): World => ({
+    hits: [worldHit(OLD, 'OldTool')],
+    pages: { [OLD]: worldPage(OLD, OLD, oldText), [NEW]: worldPage(NEW, NEW, newText) },
+    classify: (u) => (u === NEW ? directReply(newText) : partialReply),
+    broaden,
+    ...over,
+  });
+
+  it('when the first pass finds no direct rival, searches the broadened queries on every source, opens and judges what is new, and records the retry', async () => {
+    const { opts, labels, searched, fetched } = buildWorld(base());
+    const seenBySource: string[][] = [];
+    const extra = {
+      id: 'github' as const,
+      main: false,
+      search: (queries: { text: string; angle: string }[]) => {
+        seenBySource.push(queries.map((q) => `${q.angle}:${q.text}`));
+        return Promise.resolve({ hits: [], calls: 2, perQuery: [] });
+      },
+    };
+    const { report, runDir, cost } = await runPipeline({ ...opts, sources: [...opts.sources, extra], searchProvider: { ...opts.searchProvider, usdPerCall: 0.005 } });
+
+    expect(labels.filter((l) => l === 'broaden-queries')).toHaveLength(1);
+    expect(searched).toEqual(expect.arrayContaining(BROAD));
+    expect(seenBySource).toHaveLength(2);
+    expect(seenBySource[1]).toEqual(['broadened:bike repair booking', 'broadened:book a bike service online']);
+    expect(fetched).toEqual([OLD, NEW]);
+    expect(report.direct.map((r) => r.name)).toEqual(['WideTool']);
+    expect(report.partial.map((r) => r.name)).toEqual(['OldTool']);
+    expect(report.pagesOpened).toBe(2);
+    expect(report.verdictReason).toContain('after the broadened retry');
+
+    const retry = readDecisions(runDir).find((d) => d.step === 'broadened-retry');
+    expect(retry?.data).toMatchObject({ queries: BROAD, newCandidates: 1 });
+    expect(readFileSync(join(runDir, 'queries.jsonl'), 'utf8')).toContain('bike repair booking');
+    // 7 queries first (6 from the model and the user's own wording), 2 broadened; the extra source is not billed.
+    expect(cost.searchCalls).toBe(9);
+    expect(cost.searchUsd).toBeCloseTo(9 * 0.005, 10);
+  });
+
+  it('still says "after the broadened retry" when the retry found nothing either', async () => {
+    const { opts, fetched } = buildWorld(base({ broaden: { queries: BROAD, hits: [] } }));
+    const { report, runDir } = await runPipeline(opts);
+    expect(report.direct).toHaveLength(0);
+    expect(report.verdict).toBe('OPEN ON THESE SOURCES');
+    expect(report.verdictReason).toContain('after the broadened retry');
+    expect(fetched).toEqual([OLD]);
+    expect(readDecisions(runDir).find((d) => d.step === 'broadened-retry')?.data).toMatchObject({ newCandidates: 0 });
+  });
+
+  it('does not open again a product the first pass already opened', async () => {
+    const { opts, fetched } = buildWorld(base({ broaden: { queries: BROAD, hits: [worldHit(OLD, 'OldTool'), worldHit(NEW, 'WideTool')] } }));
+    await runPipeline(opts);
+    expect(fetched).toEqual([OLD, NEW]);
+  });
+
+  it('does not run when the first pass found a direct rival', async () => {
+    const { opts, labels, searched, fetched } = buildWorld(base({ classify: () => directReply(oldText) }));
+    const { report, runDir } = await runPipeline(opts);
+    expect(report.direct).toHaveLength(1);
+    expect(labels).not.toContain('broaden-queries');
+    expect(searched).not.toContain('bike repair booking');
+    expect(fetched).toEqual([OLD]);
+    expect(report.verdictReason).not.toContain('broadened');
+    expect(readDecisions(runDir).some((d) => d.step === 'broadened-retry')).toBe(false);
+  });
+
+  it('does not run when a direct rival turns up on a page named by a first-pass page', async () => {
+    const compareText = 'Bike repair booking sites compared. WideTool is the best known of them.';
+    const COMPARE = 'https://notes.example/compare';
+    const { opts, labels } = buildWorld(
+      base({
+        hits: [worldHit(COMPARE, 'Compared')],
+        pages: { [COMPARE]: worldPage(COMPARE, COMPARE, compareText, [NEW]), [NEW]: worldPage(NEW, NEW, newText) },
+        classify: (u) =>
+          u === NEW
+            ? directReply(newText)
+            : { sameJob: false, sameAudience: false, liveInCountry: true, evidence: compareText, namedProducts: [{ name: 'WideTool', url: NEW }] },
+      }),
+    );
+    const { report } = await runPipeline(opts);
+    expect(report.direct.map((r) => r.name)).toEqual(['WideTool']);
+    expect(labels).not.toContain('broaden-queries');
+  });
+
+  it('keeps the first-pass result and lists the retry under what could not be checked when the broadening call fails', async () => {
+    const key = 'sk-canary-key-55555';
+    const fail = Object.assign(new Error(`503 overloaded for ${key}`), { status: 503 });
+    const { opts } = buildWorld(base({ broaden: { queries: BROAD, hits: [], fail } }));
+    const { report, runDir } = await runPipeline({ ...opts, secrets: [key] });
+    expect(report.partial.map((r) => r.name)).toEqual(['OldTool']);
+    const note = report.unchecked.find((u) => u.what === 'broadened retry');
+    expect(note?.reason).toBe('model call failed: 503 overloaded for [REDACTED]');
+    expect(report.verdictReason).not.toContain('after the broadened retry');
+    expect(readFileSync(join(runDir, 'decisions.jsonl'), 'utf8')).not.toContain(key);
+  });
+
+  it('stops the run when the broadening call is refused for a bad key', async () => {
+    const fail = Object.assign(new Error('401 invalid x-api-key'), { status: 401 });
+    const { opts } = buildWorld(base({ broaden: { queries: BROAD, hits: [], fail } }));
+    await expect(runPipeline(opts)).rejects.toThrow('401 invalid x-api-key');
+  });
+
+  it('does not search again when the page cap is already used up, and says so', async () => {
+    const { opts, labels, searched } = buildWorld(base());
+    const { report, runDir } = await runPipeline({ ...opts, maxPages: 1 });
+    expect(labels).not.toContain('broaden-queries');
+    expect(searched).not.toContain('bike repair booking');
+    expect(report.unchecked.find((u) => u.what === 'broadened retry')?.reason).toBe('not run: --max-pages cap already reached');
+    expect(report.verdictReason).not.toContain('after the broadened retry');
+    expect(readDecisions(runDir).find((d) => d.step === 'broadened-retry')?.data).toMatchObject({ outcome: 'skipped' });
+  });
+
+  it('shares the page cap with the first pass, and lists the products the cap left out', async () => {
+    const hits = { ...broaden, hits: [worldHit(NEW, 'WideTool'), worldHit('https://other.example/', 'Other')] };
+    const { opts, fetched } = buildWorld(base({ broaden: hits }));
+    const { report } = await runPipeline({ ...opts, maxPages: 2 });
+    expect(fetched).toEqual([OLD, NEW]);
+    expect(report.cappedAt).toBe(2);
+    expect(report.unchecked.some((u) => u.what.includes('Other') && u.reason.includes('cap reached'))).toBe(true);
   });
 });

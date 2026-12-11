@@ -165,3 +165,18 @@ describe('ReportSchema', () => {
     expect(ReportSchema.safeParse(bad).success).toBe(false);
   });
 });
+
+describe('buildReport broadened retry note', () => {
+  const verdict = { name: 'OPEN ON THESE SOURCES' as const, reason: 'no direct rival', flags: { freeIncumbent: false, someoneSmallEarns: false, lowConfidence: false } };
+
+  it('adds "after the broadened retry" to the verdict reason only when the retry ran', () => {
+    expect(buildReport(input({ verdict, broadenedRetry: true })).verdictReason).toBe('no direct rival (after the broadened retry)');
+    expect(buildReport(input({ verdict, broadenedRetry: false })).verdictReason).toBe('no direct rival');
+    expect(buildReport(input({ verdict })).verdictReason).toBe('no direct rival');
+  });
+
+  it('does not say it twice when the reason already does', () => {
+    const said = { ...verdict, reason: 'none found after the broadened retry' };
+    expect(buildReport(input({ verdict: said, broadenedRetry: true })).verdictReason).toBe('none found after the broadened retry');
+  });
+});

@@ -40,6 +40,8 @@ export interface BuildInput {
   model: string;
   searchProvider: string;
   verdict?: { name: VerdictName; reason: string; flags: Flags };
+  /** True when the broadened retry ran. The verdict reason then says so. */
+  broadenedRetry?: boolean;
   /** ISO date to stamp on the report. Only tests set it; the default is today. */
   today?: string;
 }
@@ -53,6 +55,13 @@ const PLACEHOLDER_VERDICT = {
 /** Drops keys whose value is undefined, and copies nothing else: a missing fact stays missing (rule 4). */
 function copyFacts(facts: Rival['facts']): Rival['facts'] {
   return Object.fromEntries(Object.entries(facts).filter(([, v]) => v !== undefined)) as Rival['facts'];
+}
+
+export const BROADENED_RETRY_NOTE = 'after the broadened retry';
+
+/** The spec's OPEN verdict means "none found after the broadened retry"; a verdict that rests on it says so. */
+function withRetryNote(reason: string, ran: boolean): string {
+  return ran && !reason.includes(BROADENED_RETRY_NOTE) ? `${reason} (${BROADENED_RETRY_NOTE})` : reason;
 }
 
 export function buildReport(input: BuildInput): Report {
@@ -96,7 +105,7 @@ export function buildReport(input: BuildInput): Report {
     earnings: input.earnings.map((e) => ({ ...e })),
     unchecked,
     verdict: verdict.name,
-    verdictReason: verdict.reason,
+    verdictReason: withRetryNote(verdict.reason, input.broadenedRetry === true),
     flags: { ...verdict.flags },
     thresholds: { ...input.thresholds },
     model: input.model,
