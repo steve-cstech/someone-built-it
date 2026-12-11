@@ -119,42 +119,11 @@ export async function withSchemaRetry<T>(
 }
 
 /**
- * Test double. Canned replies are looked up by requestKey first, then by bare label, so
- * hand-written tests key by label and recorded fixtures key by request. Each key serves its
- * replies in order (an array so the retry can be exercised).
- */
-export class FakeModelProvider implements ModelProvider {
-  readonly name = 'fake';
-  readonly model = 'fake-model';
-  private readonly next = new Map<string, number>();
-
-  constructor(private readonly replies: Map<string, unknown[]>) {}
-
-  async complete<T>(req: CompleteRequest<T>): Promise<{ value: T; usage: ModelUsage }> {
-    const key = requestKey(req.label, req.system, req.user);
-    const slot = this.replies.has(key) ? key : req.label;
-    const queue = this.replies.get(slot);
-    if (!queue) throw new Error(`FakeModelProvider: no canned reply for ${key} or "${req.label}"`);
-    const value = await withSchemaRetry(
-      async () => {
-        const i = this.next.get(slot) ?? 0;
-        if (i >= queue.length) throw new Error(`FakeModelProvider: no canned reply left for "${slot}"`);
-        this.next.set(slot, i + 1);
-        return queue[i];
-      },
-      req.schema,
-      req.label,
-      req.validate,
-    );
-    return { value, usage: { inputTokens: 0, outputTokens: 0, usd: 0 } };
-  }
-}
-
-/**
  * Wraps a real provider and saves every reply it returns, under its `requestKey`, to a JSON file in the
- * shape `FakeModelProvider` reads (`{ [key]: reply[] }`), so a recorded run replays whatever order the
- * concurrent calls arrive in. Identical requests keep their replies in order. A call that fails records
- * nothing. The file is rewritten after every reply, so a run that stops half way keeps what it had.
+ * shape the test double `FakeModelProvider` (test/helpers/fakes.ts) reads (`{ [key]: reply[] }`), so a
+ * recorded run replays whatever order the concurrent calls arrive in. Identical requests keep their replies
+ * in order. A call that fails records nothing. The file is rewritten after every reply, so a run that stops
+ * half way keeps what it had.
  * Starts empty: a new recording never merges with an older file.
  */
 export class RecordingModelProvider implements ModelProvider {

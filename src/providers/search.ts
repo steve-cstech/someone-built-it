@@ -31,15 +31,3 @@ export class SearchProviderError extends Error {
     this.fatal = fatal;
   }
 }
-
-/** Test double: replies come from a Map keyed by query text. An unknown query has no hits. */
-export class FakeSearchProvider implements SearchProvider {
-  readonly name = 'fake';
-  readonly usdPerCall = 0;
-
-  constructor(private readonly replies: Map<string, SearchHit[]>) {}
-
-  async search(q: string, opts: SearchOptions): Promise<SearchHit[]> {
-    return (this.replies.get(q) ?? []).slice(0, opts.count);
-  }
-}

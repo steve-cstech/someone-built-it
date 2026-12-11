@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { FakeSearchProvider, SearchProviderError, type SearchProvider } from '../src/providers/search.js';
+import { SearchProviderError, type SearchProvider } from '../src/providers/search.js';
+import { FakeSearchProvider } from './helpers/fakes.js';
 import { createWebSource } from '../src/sources/web.js';
 import type { Query, SearchHit } from '../src/types.js';
 

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { normaliseUrl } from '../src/match.js';
 import { attachUsage, SchemaError, type CompleteRequest, type ModelProvider, type ModelUsage } from '../src/providers/model.js';
-import { FakeSearchProvider } from '../src/providers/search.js';
+import { FakeSearchProvider } from './helpers/fakes.js';
 import { createWebSource } from '../src/sources/web.js';
 import { earningsQueries } from '../src/pipeline/queries.js';
 import { defaultMaxPages, runPipeline, spentOf, toRival, type RunOptions } from '../src/pipeline/run.js';

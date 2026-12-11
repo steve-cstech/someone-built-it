@@ -1,11 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import {
-  FakeModelProvider,
-  SchemaError,
-  requestKey,
-  withSchemaRetry,
-} from '../src/providers/model.js';
+import { SchemaError, requestKey, withSchemaRetry } from '../src/providers/model.js';
+import { FakeModelProvider } from './helpers/fakes.js';
 
 const schema = z.object({ n: z.number() });
 

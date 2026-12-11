@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { FakeModelProvider, SchemaError } from '../src/providers/model.js';
+import { SchemaError } from '../src/providers/model.js';
+import { FakeModelProvider } from './helpers/fakes.js';
 import { broadenQueries, writeQueries } from '../src/pipeline/queries.js';
 import type { Idea, Query, QueryAngle } from '../src/types.js';
 

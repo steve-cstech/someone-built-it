@@ -3,8 +3,9 @@ import { join } from 'node:path';
 import { createWebSource } from '../../src/sources/web.js';
 import { normaliseUrl } from '../../src/match.js';
 import { packagePath } from '../../src/paths.js';
-import { FakeModelProvider, type CompleteRequest, type ModelProvider, type ModelUsage } from '../../src/providers/model.js';
-import { FakeSearchProvider, type SearchProvider } from '../../src/providers/search.js';
+import type { CompleteRequest, ModelProvider, ModelUsage } from '../../src/providers/model.js';
+import type { SearchProvider } from '../../src/providers/search.js';
+import { FakeModelProvider, FakeSearchProvider } from './fakes.js';
 import type { Source } from '../../src/sources/source.js';
 import type { OpenedPage, SearchHit } from '../../src/types.js';
 

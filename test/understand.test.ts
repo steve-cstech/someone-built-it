@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { FakeModelProvider, SchemaError } from '../src/providers/model.js';
+import { SchemaError } from '../src/providers/model.js';
+import { FakeModelProvider } from './helpers/fakes.js';
 import { understand } from '../src/pipeline/understand.js';
 
 const SENTENCE = 'A web tool that helps bell ringers schedule weekly practice nights';

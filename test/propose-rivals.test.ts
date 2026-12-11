@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DraftCase } from '../benchmark/cases.js';
 import { proposeRivals, PROPOSE_LABEL } from '../benchmark/propose-rivals.js';
-import { FakeModelProvider } from '../src/providers/model.js';
+import { FakeModelProvider } from './helpers/fakes.js';
 
 function draft(evidence: string[]): DraftCase {
   return {

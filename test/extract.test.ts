@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CLASSIFY_PAGE_CHARS } from '../src/config.js';
 import { packagePath } from '../src/paths.js';
 import { EXTRACT_FAILED, extractFacts, extractForRival } from '../src/pipeline/extract.js';
-import { FakeModelProvider, SchemaError, type CompleteRequest, type ModelProvider } from '../src/providers/model.js';
+import { SchemaError, type CompleteRequest, type ModelProvider } from '../src/providers/model.js';
+import { FakeModelProvider } from './helpers/fakes.js';
 import { TrailWriter } from '../src/trail/writer.js';
 import type { OpenedPage } from '../src/types.js';
 

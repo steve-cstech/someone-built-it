@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CLASSIFY_MAX_LINKS, CLASSIFY_PAGE_CHARS } from '../src/config.js';
 import { packagePath } from '../src/paths.js';
 import { classify, EVIDENCE_TOO_SHORT } from '../src/pipeline/classify.js';
-import { FakeModelProvider, type CompleteRequest, type ModelProvider } from '../src/providers/model.js';
+import type { CompleteRequest, ModelProvider } from '../src/providers/model.js';
+import { FakeModelProvider } from './helpers/fakes.js';
 import { TrailWriter } from '../src/trail/writer.js';
 import type { Candidate, Idea, OpenedPage } from '../src/types.js';
 
