@@ -10,41 +10,57 @@ import { isAllowed, ROBOTS_TIMEOUT_MS } from './robots.js';
  *
  * Network safety. Playwright is an optional dependency and is loaded only when a page needs it. The aim: Chromium
  * never reaches the network itself; every byte it receives comes through the route handler below, which fetches
- * through the guarded fetch from `netguard.ts`.
+ * through the guarded fetch from `netguard.ts`. The route is not the whole of that: it covers what the CDP Fetch domain
+ * sees, and three page APIs were observed to go around it (below). The launch switches are the control for those.
  *
- * What is covered (by construction, checked only against the fake Playwright in test/browser.test.ts):
- *   - Every request the page makes is intercepted (`context.route`) and answered by this module through the guarded
- *     fetch: the address is checked first (`fetchRefusal`: only http and https, no local name, no private or reserved
- *     IP literal), and the guarded fetch checks the address a name resolves to at connection time, so a name that
- *     resolves to a private address, including a DNS rebinding answer, never gets a socket.
+ * What is covered:
+ *   - Every request the CDP Fetch domain reports is intercepted (`context.route`) and answered by this module through
+ *     the guarded fetch: the address is checked first (`fetchRefusal`: only http and https, no local name, no private or
+ *     reserved IP literal), and the guarded fetch checks the address a name resolves to at connection time, so a name
+ *     that resolves to a private address, including a DNS rebinding answer, never gets a socket. This is not "every
+ *     request the page makes": see "Not seen by the route".
  *   - Redirects are followed here, one hop at a time, each hop checked. (Playwright treats a request and its redirects
  *     as one unit.) For the page itself a redirect is not passed to the browser: the request is aborted and the next
  *     address is opened with a new `goto`, so the browser's own address always matches what was checked.
- *   - Fail closed: Chromium is launched with a proxy at an unreachable address (`UNREACHABLE_PROXY`) and
- *     `--proxy-bypass-list=<-loopback>`, so a request the route does not take (or that bypasses it) fails to connect
- *     instead of going out, loopback included. No context sets a proxy of its own, which would replace this one.
+ *   - Fail closed, with no listener needed. Chromium is launched with `--host-resolver-rules=MAP * ~NOTFOUND`, so no
+ *     host name resolves, and with a proxy at `proxy.invalid` (`UNREACHABLE_PROXY`, a name that cannot resolve) and
+ *     `--proxy-bypass-list=<-loopback>`. A request the route does not take fails at the resolver: no DNS query and no
+ *     socket, loopback and IP literals included. Observed in a real Chromium (see below). The proxy is deliberately not
+ *     `127.0.0.1:9`: with that address, Chromium connected to it and sent the page-chosen `CONNECT host:port`, which a
+ *     listener on that port would have received. No context sets a proxy of its own, which would replace this one.
  *   - Closed paths the route cannot see, by launch switch: QUIC (`--disable-quic`) and WebRTC UDP that is not proxied
  *     (`--force-webrtc-ip-handling-policy=disable_non_proxied_udp`).
  *   - Page APIs removed in every frame by the init script: Worker, SharedWorker, RTCPeerConnection,
- *     webkitRTCPeerConnection and WebTransport. Service workers are blocked (`serviceWorkers: 'block'`), and the route
- *     aborts any request whose resource type is a worker script.
+ *     webkitRTCPeerConnection, WebTransport, WebSocketStream, fetchLater, and `audioWorklet` on the audio context
+ *     classes. Service workers are blocked (`serviceWorkers: 'block'`), and the route aborts any request whose resource
+ *     type is a worker script.
  *   - Only GET is answered; images, media and fonts are not fetched; each body is capped at `maxBytes`; a page may make
  *     at most MAX_REQUESTS requests; the page's own address is checked against robots.txt, on every redirect hop too;
- *     downloads are off, popups are refused, and every web socket is closed unconnected.
+ *     downloads are off, popups are refused, and each `WebSocket` is closed unconnected by `routeWebSocket`, which
+ *     replaces `window.WebSocket` inside the page only (it does not cover `WebSocketStream`).
+ *
+ * Not seen by the route. Observed 2026-12-11 with Playwright 1.59.1 and Chromium headless shell 1208 (NetLog,
+ * docs/providers.md): `WebSocketStream(url)`, `fetchLater(url, { activateAfter: 0 })` and
+ * `AudioContext.audioWorklet.addModule(url)` each made Chromium open a request that the route handler never saw. Two
+ * layers stop them: the init script removes the APIs, and the resolver rule above makes whatever remains fail before
+ * a socket. test/browser-real.test.ts checks both against a real Chromium (it is skipped where there is none). Other
+ * browser-initiated requests that CDP Fetch does not report would be in the same position: only the resolver rule,
+ * not the route, stands between them and the network. This list was found by probing a few APIs, not by a full audit.
  *
  * What is not covered, or not confirmed:
- *   - Nothing here has run against a real Chromium. The tests use a fake Playwright, so they show what this module asks
- *     Playwright to do, not what Chromium does. That the proxy fails closed, that routed requests never reach the
- *     proxy, and that each switch below has the effect named are taken from Playwright and Chromium sources and docs
- *     (docs/providers.md, "Headless browser isolation", 2026-12-11), not observed.
+ *   - The switches were observed in one Playwright and one Chromium build only (above); other versions in the accepted
+ *     range (`^1.48.0`) are UNVERIFIED. The unit tests in test/browser.test.ts use a fake Playwright and show only what
+ *     this module asks for.
  *   - `--dns-prefetch-disable` is UNVERIFIED: it was not found in current Chromium sources, and Chromium ignores a
  *     switch it does not know. `NetworkPrediction` is not passed as a `--disable-features` name: it is a profile
  *     preference in current Chromium, not a feature name that could be confirmed. A second `--disable-features` is not
  *     added either, since it could replace the list Playwright sets. Resource hints (`preconnect`, `dns-prefetch`) are
- *     therefore covered only by the unreachable proxy (unverified) and not by any confirmed switch.
+ *     covered only by the resolver rule; no hint was probed, so that is UNVERIFIED.
  *   - The worker-script abort matches resource types `worker`, `sharedworker` and `serviceworker`; Playwright's
  *     documented resource types do not include them, so it may never fire (unverified). The init script and
  *     `serviceWorkers: 'block'` are the working measures.
+ *   - The init script removes the APIs it names. A page in a frame it does not reach was not tested (UNVERIFIED), and
+ *     the resolver rule is then the only control.
  *   - A page script can still read what the route fulfilled, and `data:` and `blob:` addresses make no network request.
  *   - Subresource requests are not checked against robots.txt (as for any browser). The cookie jar is per page and
  *     empty. See docs/providers.md.
@@ -67,26 +83,47 @@ const IDLE_WAIT_MS = 3000;
 /** One render may take this many times the fetch timeout (plus the idle wait) in all, however many hops it follows. */
 const RENDER_DEADLINE_FACTOR = 4;
 /**
- * Launch proxy at an address that is expected to refuse connections (port 9 is the IANA "discard" port; nothing was
- * checked about what listens there on a given machine). Chromium sends every request it makes itself here, and it
- * should fail. Requests the route fulfils or aborts are decided before the network stack (Playwright enables the CDP
- * Fetch domain at the request stage), so they should never reach it.
+ * Launch proxy, at a host name that cannot resolve. Chromium sends every request it makes itself here, and it fails.
+ * Requests the route fulfils or aborts are decided before the network stack (Playwright enables the CDP Fetch domain at
+ * the request stage), so they never reach it. It is a name and not an address on purpose. Observed 2026-12-11 in
+ * Playwright 1.59.1 with Chromium headless shell 1208 (docs/providers.md): `WebSocketStream`, `fetchLater` and
+ * `AudioWorklet.addModule` make requests that never reach the route, and with the proxy at `127.0.0.1:9` the browser
+ * connected there and sent the page's chosen `CONNECT host:port`. With nothing listening that fails closed, but a
+ * process that did listen would receive them. With `--host-resolver-rules=MAP * ~NOTFOUND` (below) no name resolves,
+ * the proxy's included, so no socket is opened and no DNS query is made, whatever runs on this machine.
  */
-const UNREACHABLE_PROXY = 'http://127.0.0.1:9';
+export const UNREACHABLE_PROXY = 'http://proxy.invalid:9';
 /**
  * Switches that close network paths the route cannot see. Confirmed in Chromium sources 2026-12-11: `--disable-quic`
  * (components/network_session_configurator/common/network_switch_list.h) and `--force-webrtc-ip-handling-policy` with
  * the value `disable_non_proxied_udp` (content/public/common/content_switches.cc, third_party/blink/common/
- * peerconnection/webrtc_ip_handling_policy.cc). UNVERIFIED: `--dns-prefetch-disable` was not found in current Chromium
- * sources. The loopback bypass entry makes loopback use the proxy too. Do not add `--disable-features` here: Playwright
- * sets its own, and an argument given later could replace its list. All of this is unverified against a real browser.
+ * peerconnection/webrtc_ip_handling_policy.cc). `--host-resolver-rules=MAP * ~NOTFOUND` is the backstop that does not
+ * depend on a listener: observed in a NetLog (docs/providers.md) to leave no TCP connect and no resolver job for the
+ * page-chosen hosts. UNVERIFIED: `--dns-prefetch-disable` was not found in current Chromium sources. The loopback
+ * bypass entry makes loopback use the proxy too. Do not add `--disable-features` here: Playwright sets its own, and an
+ * argument given later could replace its list.
  */
-const LAUNCH_ARGS = ['--proxy-bypass-list=<-loopback>', '--disable-quic', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--dns-prefetch-disable'];
-/** APIs that open sockets or threads outside the route. Removed from every frame, before the page's own scripts. */
-const REMOVED_APIS = ['Worker', 'SharedWorker', 'RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport'];
-/** Run in every frame before the page's own scripts. The property is read-only, so a page cannot put the API back. */
-const INIT_SCRIPT = `for (const name of ${JSON.stringify(REMOVED_APIS)}) {
+export const LAUNCH_ARGS = [
+  '--host-resolver-rules=MAP * ~NOTFOUND',
+  '--proxy-bypass-list=<-loopback>',
+  '--disable-quic',
+  '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+  '--dns-prefetch-disable',
+];
+/**
+ * APIs that open sockets or threads outside the route. Removed from every frame, before the page's own scripts.
+ * `WebSocketStream` and `fetchLater` were observed to open requests the route never saw; so was
+ * `audioWorklet.addModule` (see AUDIO_CONTEXTS).
+ */
+const REMOVED_APIS = ['Worker', 'SharedWorker', 'RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport', 'WebSocketStream', 'fetchLater'];
+/** The classes whose `audioWorklet` property loads a module from a page-chosen address, outside the route. */
+const AUDIO_CONTEXTS = ['BaseAudioContext', 'AudioContext', 'OfflineAudioContext'];
+/** Run in every frame before the page's own scripts. The properties are read-only, so a page cannot put an API back. */
+export const INIT_SCRIPT = `for (const name of ${JSON.stringify(REMOVED_APIS)}) {
   try { Object.defineProperty(window, name, { value: undefined, configurable: false, writable: false }); } catch (e) {}
+}
+for (const name of ${JSON.stringify(AUDIO_CONTEXTS)}) {
+  try { Object.defineProperty(window[name].prototype, 'audioWorklet', { value: undefined, configurable: false, writable: false }); } catch (e) {}
 }`;
 /** Resource types of a worker script. Unverified that Playwright ever reports these (see the header comment). */
 const WORKER_TYPES: ReadonlySet<string> = new Set(['worker', 'sharedworker', 'serviceworker']);

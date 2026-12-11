@@ -76,7 +76,8 @@ export function createAppStoreSource(fetchImpl: typeof fetch = fetch): Source {
 
     let res: Response;
     try {
-      res = await fetchImpl(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+      // redirect: 'error': the guarded fetch checks one address per call, so a redirect must not be followed inside it.
+      res = await fetchImpl(url, { headers: { Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     } catch (err) {
       throw new AppStoreError(reason(err), false);
     }

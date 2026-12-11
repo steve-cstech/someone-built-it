@@ -1,3 +1,5 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAppStoreSource } from '../src/sources/appstore.js';
 import type { Query } from '../src/types.js';
@@ -195,5 +197,38 @@ describe('createAppStoreSource', () => {
     await run(source.search([q('b')], 'gb'));
     expect(times).toHaveLength(2);
     expect(times[1]! - times[0]!).toBeGreaterThanOrEqual(3000);
+  });
+});
+
+describe('createAppStoreSource and redirects', () => {
+  it('asks for redirect: error, so a redirect to another host is not followed', async () => {
+    const inits: Array<RequestInit | undefined> = [];
+    const fetchImpl = (async (_input: unknown, init?: RequestInit) => {
+      inits.push(init);
+      return json({ resultCount: 0, results: [] });
+    }) as Stub;
+    await run(createAppStoreSource(fetchImpl).search([q('pet sitting app')], 'gb'));
+    expect(inits).toHaveLength(1);
+    expect(inits[0]?.redirect).toBe('error');
+  });
+
+  it('does not follow a 302 (real fetch against a local server): the second host is never called and nothing is returned', async () => {
+    vi.useRealTimers();
+    const hits: string[] = [];
+    const server: Server = createServer((req, res) => {
+      hits.push(req.url ?? '');
+      if (req.url?.startsWith('/search')) res.writeHead(302, { location: '/elsewhere' }).end();
+      else res.writeHead(200, { 'content-type': 'application/json' }).end('{"resultCount":0,"results":[]}');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const toLocal = ((_input: unknown, init?: RequestInit) => fetch(`${base}/search`, init)) as Stub;
+      const result = await createAppStoreSource(toLocal).search([q('pet sitting app')], 'gb');
+      expect(result.hits).toEqual([]);
+      expect(hits).toEqual(['/search']);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });

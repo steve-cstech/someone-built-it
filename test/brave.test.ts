@@ -1,3 +1,5 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { BRAVE_USD_PER_CALL, createBraveProvider } from '../src/providers/brave.js';
 import { SearchProviderError } from '../src/providers/search.js';
@@ -153,5 +155,36 @@ describe('createBraveProvider', () => {
 
   it('refuses to be built without a key', () => {
     expect(() => createBraveProvider({ braveKey: '' } as Config, stub(200, {}))).toThrow(/BRAVE_SEARCH_API_KEY/);
+  });
+});
+
+describe('createBraveProvider and redirects', () => {
+  it('asks for redirect: error, so a redirect can never carry the key header to another host', async () => {
+    let init: RequestInit | undefined;
+    const fetchImpl = (async (_input: unknown, i?: RequestInit) => {
+      init = i;
+      return new Response(JSON.stringify({ web: { results: [] } }), { status: 200 });
+    }) as typeof fetch;
+    await createBraveProvider(cfg, fetchImpl).search('q', { country: 'gb', count: 1 });
+    expect(init?.redirect).toBe('error');
+  });
+
+  it('does not follow a 302 (real fetch against a local server): the second host is never called and the search fails', async () => {
+    const hits: string[] = [];
+    const server: Server = createServer((req, res) => {
+      hits.push(`${req.url} token=${String(req.headers['x-subscription-token'])}`);
+      if (req.url?.startsWith('/search')) res.writeHead(302, { location: '/elsewhere' }).end();
+      else res.writeHead(200, { 'content-type': 'application/json' }).end('{"web":{"results":[]}}');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      // Only the address is swapped; the options Brave's client passes are used as they are by the real fetch.
+      const toLocal = ((_input: unknown, init?: RequestInit) => fetch(`${base}/search`, init)) as typeof fetch;
+      await expect(createBraveProvider(cfg, toLocal).search('q', { country: 'gb', count: 1 })).rejects.toBeInstanceOf(SearchProviderError);
+      expect(hits).toEqual([`/search token=${KEY}`]);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });

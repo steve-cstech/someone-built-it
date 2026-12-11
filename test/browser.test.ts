@@ -495,7 +495,10 @@ describe('createBrowserFetch isolates Chromium from the network (fail closed)', 
 
   it('launches Chromium with a proxy at an unreachable address, so a request the route misses fails', async () => {
     const { launch } = await launched();
-    expect(launch.proxy?.server).toBe('http://127.0.0.1:9');
+    // A name that cannot resolve, not an address: a process that happens to listen on 127.0.0.1:9 would receive the
+    // page-chosen `CONNECT host:port` lines and could tunnel them (observed in real Chromium, docs/providers.md).
+    expect(launch.proxy?.server).toBe('http://proxy.invalid:9');
+    expect(launch.proxy?.server).not.toMatch(/\/\/[\d.[\]:]+(:\d+)?$/);
     // The proxy is not bypassed for any host: a bypass list in the launch option would let those hosts go direct.
     expect(launch.proxy?.bypass).toBeUndefined();
   });
@@ -515,6 +518,12 @@ describe('createBrowserFetch isolates Chromium from the network (fail closed)', 
     expect(fake.log.contexts[0]).not.toHaveProperty('proxy');
   });
 
+  it('maps every host name to NOTFOUND, so a request the route misses never makes a DNS query or opens a socket', async () => {
+    const { args } = await launched();
+    expect(args).toContain('--host-resolver-rules=MAP * ~NOTFOUND');
+    expect(args.filter((a) => a.startsWith('--host-resolver-rules'))).toHaveLength(1);
+  });
+
   it('turns off QUIC, WebRTC non-proxied UDP and DNS prefetch', async () => {
     const { args } = await launched();
     expect(args).toEqual(expect.arrayContaining(['--disable-quic', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--dns-prefetch-disable']));
@@ -526,7 +535,8 @@ describe('createBrowserFetch isolates Chromium from the network (fail closed)', 
   });
 
   describe('the init script', () => {
-    const NAMES = ['Worker', 'SharedWorker', 'RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport'];
+    // Real Chromium opened requests for the last three that the route never saw (docs/providers.md).
+    const NAMES = ['Worker', 'SharedWorker', 'RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport', 'WebSocketStream', 'fetchLater'];
 
     it('names every API that opens a socket or a thread outside the route', async () => {
       const { fake } = await launched();
@@ -553,6 +563,25 @@ describe('createBrowserFetch isolates Chromium from the network (fail closed)', 
       }
       // Only the named APIs are touched.
       expect(window.fetch).toBeTypeOf('function');
+    });
+
+    it('leaves no audio worklet on any audio context, and the page cannot put it back', async () => {
+      const { fake } = await launched();
+      const BASES = ['BaseAudioContext', 'AudioContext', 'OfflineAudioContext'];
+      const window: Record<string, { prototype: object }> = {};
+      for (const base of BASES) {
+        const ctor = class {};
+        Object.defineProperty(ctor.prototype, 'audioWorklet', { get: () => ({ addModule: () => 'loaded' }), configurable: true });
+        window[base] = ctor;
+      }
+      runInNewContext(fake.log.initScripts[0] as string, { window });
+      for (const base of BASES) {
+        const context = new (window[base] as unknown as new () => { audioWorklet?: { addModule(url: string): unknown } })();
+        expect(context.audioWorklet, base).toBeUndefined();
+        expect(() => context.audioWorklet!.addModule('https://x.example/a.js'), base).toThrow(TypeError);
+        expect(() => Object.defineProperty(window[base]!.prototype, 'audioWorklet', { value: { addModule: () => 'loaded' } }), base).toThrow(TypeError);
+        expect(context.audioWorklet, `${base} after redefinition`).toBeUndefined();
+      }
     });
 
     it('does not fail on a window that lacks them', async () => {

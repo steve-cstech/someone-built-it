@@ -46,6 +46,8 @@ export function createBraveProvider(cfg: Config, fetchImpl: typeof fetch = fetch
       try {
         response = await fetchImpl(url, {
           headers: { Accept: 'application/json', 'X-Subscription-Token': key },
+          // A redirect could carry the key header to another host, or to an address the guarded fetch never looks up.
+          redirect: 'error',
           signal: AbortSignal.timeout(TIMEOUT_MS),
         });
       } catch (err) {

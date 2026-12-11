@@ -126,7 +126,9 @@ async function execute(rawIdea: string, opts: Options, io: CliIo): Promise<numbe
 
   try {
     let model: ModelProvider = createAnthropicProvider(cfg);
-    // Every outbound request of the providers and sources goes through the guarded fetch (src/sources/netguard.ts).
+    // The search provider, the App Store source and the GitHub source send their requests through the guarded fetch
+    // (src/sources/netguard.ts). Each asks for `redirect: 'error'`, since the guard checks one address per call. The model
+    // provider uses the Anthropic SDK's own client and is not covered by it.
     const guarded = guardedFetch();
     const searchProvider = createBraveProvider(cfg, guarded);
     const recordDir = opts.record ? resolve(opts.record) : undefined;
