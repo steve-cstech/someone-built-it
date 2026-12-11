@@ -19,6 +19,7 @@ import { createBrowserFetch } from './sources/browser.js';
 import { PageCache } from './sources/cache.js';
 import { fetchPage } from './sources/fetch.js';
 import { createGitHubSource } from './sources/github.js';
+import { guardedFetch } from './sources/netguard.js';
 import { createRobotsCache } from './sources/robots.js';
 import type { Source } from './sources/source.js';
 import { createWebSource } from './sources/web.js';
@@ -87,11 +88,11 @@ const RECIPIENT_OF: Partial<Record<SourceId, string>> = {
 };
 
 /** The sources a depth searches (`DEPTHS`), built in that order. */
-function sourcesFor(depth: Depth, searchProvider: SearchProvider, cfg: Config): Source[] {
+function sourcesFor(depth: Depth, searchProvider: SearchProvider, cfg: Config, guarded: typeof fetch): Source[] {
   const make: Record<SourceId, () => Source> = {
     web: () => createWebSource(searchProvider),
-    appstore: () => createAppStoreSource(),
-    github: () => createGitHubSource(cfg.githubToken),
+    appstore: () => createAppStoreSource(guarded),
+    github: () => createGitHubSource(cfg.githubToken, guarded),
   };
   return DEPTHS[depth].sources.map((id) => make[id]());
 }
@@ -125,11 +126,13 @@ async function execute(rawIdea: string, opts: Options, io: CliIo): Promise<numbe
 
   try {
     let model: ModelProvider = createAnthropicProvider(cfg);
-    const searchProvider = createBraveProvider(cfg);
+    // Every outbound request of the providers and sources goes through the guarded fetch (src/sources/netguard.ts).
+    const guarded = guardedFetch();
+    const searchProvider = createBraveProvider(cfg, guarded);
     const recordDir = opts.record ? resolve(opts.record) : undefined;
     if (recordDir) model = new RecordingModelProvider(model, join(recordDir, 'model.json'));
 
-    const sources = sourcesFor(opts.depth, searchProvider, cfg);
+    const sources = sourcesFor(opts.depth, searchProvider, cfg, guarded);
     // The idea, or searches made from it, go to each of these and nowhere else.
     const recipients = [model.name, searchProvider.name];
     for (const source of sources) {

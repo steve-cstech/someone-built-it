@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { BROWSER_MISSING_NOTE, createBrowserFetch } from '../src/sources/browser.js';
 import type { FetchOptions, fetchPage } from '../src/sources/fetch.js';
@@ -478,6 +479,105 @@ describe('createBrowserFetch bounds what a hostile page can do to the run', () =
     expect(launch.args).toEqual(expect.arrayContaining(['--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--dns-prefetch-disable']));
     expect(fake.log.initScripts).toHaveLength(1);
     for (const api of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport']) expect(fake.log.initScripts[0]).toContain(api);
+  });
+});
+
+describe('createBrowserFetch isolates Chromium from the network (fail closed)', () => {
+  async function launched(subrequests: Array<{ url: string; method?: string; type?: string; navigation?: boolean }> = []) {
+    fallback.mockResolvedValue(page());
+    const net = fakeNetwork({ 'https://spa.example/': html('shell'), 'https://spa.example/w.js': html('self.postMessage(1)') });
+    const fake = fakePlaywright({ subrequests });
+    const fetchPage = createBrowserFetch(fallback, { loadPlaywright: async () => fake.module, fetchImpl: net.fetchImpl });
+    await fetchPage('https://spa.example/', opts().options);
+    const launch = fake.log.launchOptions[0] as { headless?: boolean; proxy?: { server: string; bypass?: string }; args?: string[] };
+    return { fake, net, launch, args: launch.args ?? [] };
+  }
+
+  it('launches Chromium with a proxy at an unreachable address, so a request the route misses fails', async () => {
+    const { launch } = await launched();
+    expect(launch.proxy?.server).toBe('http://127.0.0.1:9');
+    // The proxy is not bypassed for any host: a bypass list in the launch option would let those hosts go direct.
+    expect(launch.proxy?.bypass).toBeUndefined();
+  });
+
+  it('does not bypass the proxy for loopback, and has no argument that turns the proxy off or finds another', async () => {
+    const { args } = await launched();
+    expect(args).toContain('--proxy-bypass-list=<-loopback>');
+    for (const arg of args) {
+      expect(arg).not.toMatch(/^--(no-proxy-server|proxy-auto-detect|proxy-pac-url|proxy-server)\b/);
+      expect(arg).not.toMatch(/^--proxy-bypass-list=(?!<-loopback>$)/);
+    }
+  });
+
+  it('gives no context a proxy of its own, which would replace the launch proxy', async () => {
+    const { fake } = await launched();
+    expect(fake.log.contexts).toHaveLength(1);
+    expect(fake.log.contexts[0]).not.toHaveProperty('proxy');
+  });
+
+  it('turns off QUIC, WebRTC non-proxied UDP and DNS prefetch', async () => {
+    const { args } = await launched();
+    expect(args).toEqual(expect.arrayContaining(['--disable-quic', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--dns-prefetch-disable']));
+  });
+
+  it('adds no --disable-features of its own (a second one would replace the list Playwright sets)', async () => {
+    const { args } = await launched();
+    expect(args.filter((a) => a.startsWith('--disable-features'))).toEqual([]);
+  });
+
+  describe('the init script', () => {
+    const NAMES = ['Worker', 'SharedWorker', 'RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport'];
+
+    it('names every API that opens a socket or a thread outside the route', async () => {
+      const { fake } = await launched();
+      expect(fake.log.initScripts).toHaveLength(1);
+      for (const name of NAMES) expect(fake.log.initScripts[0]).toContain(name);
+    });
+
+    it('leaves each of them unusable, and cannot be put back by the page', async () => {
+      const { fake } = await launched();
+      const window: Record<string, unknown> = {};
+      for (const name of NAMES) window[name] = class {};
+      window.fetch = () => 'kept';
+      runInNewContext(fake.log.initScripts[0] as string, { window });
+      for (const name of NAMES) {
+        expect(window[name], name).toBeUndefined();
+        expect(() => new (window[name] as new () => unknown)(), name).toThrow(TypeError);
+        // A strict-mode assignment to a read-only property throws; a sloppy-mode page script would fail silently.
+        try {
+          window[name] = class {};
+        } catch {
+          // expected
+        }
+        expect(window[name], `${name} after reassignment`).toBeUndefined();
+      }
+      // Only the named APIs are touched.
+      expect(window.fetch).toBeTypeOf('function');
+    });
+
+    it('does not fail on a window that lacks them', async () => {
+      const { fake } = await launched();
+      expect(() => runInNewContext(fake.log.initScripts[0] as string, { window: {} })).not.toThrow();
+    });
+
+    it('keeps scripts running, because pages are read after they have rendered', async () => {
+      const { fake } = await launched();
+      expect(fake.log.contexts[0]).toMatchObject({ javaScriptEnabled: true });
+    });
+  });
+
+  it.each(['worker', 'sharedworker', 'serviceworker'])('aborts a request whose resource type is %s, and never sends it', async (type) => {
+    const target = 'https://spa.example/w.js';
+    const { fake, net } = await launched([{ url: target, type }]);
+    expect(fake.log.outcomes.find((o) => o.url === target)?.outcome).toEqual({ aborted: 'blockedbyclient' });
+    expect(net.calls.map((c) => c.url)).not.toContain(target);
+  });
+
+  it('still answers an ordinary script through the guarded fetch', async () => {
+    const target = 'https://spa.example/w.js';
+    const { fake, net } = await launched([{ url: target, type: 'script' }]);
+    expect(fake.log.outcomes.find((o) => o.url === target)?.outcome).toHaveProperty('fulfilled');
+    expect(net.calls.map((c) => c.url)).toContain(target);
   });
 });
 
