@@ -68,20 +68,40 @@ Each example gives the idea, the candidate, the page sentence used, and the labe
 
 ### Direct
 
-TO FILL IN from a real run.
+- **Idea:** A mobile app that helps UK dog owners find dog-friendly pubs and cafes nearby. Country: GB.
+- **Candidate:** The Dog Friendly Map, `https://www.thedogfriendlymap.co.uk/` (website).
+- **Page sentence:** "Find pubs, cafés and shops where your dog can come inside, plus ideas for days out together."
+- **Same job:** yes. It finds pubs and cafés that let dogs in. **Same audience:** yes. It is for dog owners, and the page offers a "FULL UK MAP" and UK town maps. **Live in the country:** yes. The page loads and the map can be used today.
+- **Label:** `direct`. A website counts as a rival even though the idea is a mobile app: the job and the user are what matter, not the platform.
 
 ### Partial because of audience
 
-TO FILL IN from a real run.
+- **Idea:** A mobile app that helps UK parents share a family calendar of their children's after-school clubs. Country: GB.
+- **Candidate:** ParentGlow, `https://parentglow.co.uk/` (website).
+- **Page sentence:** "ParentGlow is the warm, reliable home for your family's calendar, messages, expenses and child info — built for separated parents in the UK, and for the kids at the centre of it all."
+- **Same job:** yes. It is a shared family calendar. **Same audience:** no. It is built for separated parents sharing care, not for families in general. **Live in the country:** yes. The page loads and public early access is open.
+- **Label:** `partial`. The page names a narrower audience than the idea's, so the audience differs even though both are UK parents.
 
 ### Not relevant
 
-TO FILL IN from a real run.
+- **Idea:** A mobile app that helps UK dog owners find dog-friendly pubs and cafes nearby. Country: GB.
+- **Candidate:** Pawshake, `https://apps.apple.com/gb/app/pawshake-dog-pet-sitter/id796403233` (App Store).
+- **Page sentence:** "The Pawshake app makes it easy to find a trusted dog sitter or cat sitter near you."
+- **Same job:** no. It books pet sitters; it does not find places to take a dog. **Same audience:** yes, UK dog owners. **Live in the country:** yes.
+- **Label:** `not-relevant`. Sharing the audience is not enough: a different job ends the check at step 3.
 
 ### Live but not in the country
 
-TO FILL IN from a real run.
+- **Idea:** A mobile app that helps UK sole traders track expenses and mileage for their Self Assessment tax return. Country: GB.
+- **Candidate:** Self Employment Toolkit, `https://selfemploymenttoolkit.com/` (website).
+- **Page sentence:** "The self-employment tracker that logs unlimited business mileage free, then keeps your expenses, time and invoices in one tidy ledger that exports in Schedule C order."
+- **Same job:** yes, it tracks mileage and expenses for a tax return. **Same audience:** no. It is "For solo consultants, contractors & 1099 earners". **Live in the country:** no. The page is live, but the product is built for the United States: it uses the IRS mileage rate and exports for Schedule C, a US tax form, and nothing on the page offers it for a UK return.
+- **Label:** `not-relevant`. Prices in dollars alone do not make a product unavailable: a page that says "Pricing and taxes varies by country" is selling in the UK too. What decides it here is that the product only works for another country's tax.
 
 ### Store app judged by its store page
 
-TO FILL IN from a real run.
+- **Idea:** A mobile app that helps UK dog owners find dog-friendly pubs and cafes nearby. Country: GB.
+- **Candidate:** Pints n Paws, `https://apps.apple.com/gb/app/pints-n-paws/id6737191338` (App Store, GB store).
+- **Page sentence:** "Find dog-friendly pubs, cafes, restaurants, hotels and more across the UK and Ireland in seconds."
+- **Same job:** yes. **Same audience:** yes, dog owners in the UK and Ireland. **Live in the country:** yes. The GB store page lists it as "Free · In-App Purchases", so it can be downloaded in the UK today.
+- **Label:** `direct`. The evidence sentence and the availability both come from the store page, not from the maker's website.
