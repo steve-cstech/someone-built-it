@@ -44,5 +44,8 @@
     "robots-parser": "^3.1.2",
     "undici": "^7.30.5",
     "zod": "^4.6.7"
+  },
+  "optionalDependencies": {
+    "playwright": "^1.48.0"
   }
 }

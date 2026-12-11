@@ -106,9 +106,9 @@ describe('runPipeline on the mini fixture', () => {
   it('prices search as calls times the provider rate, and model usage as the sum of replies', async () => {
     const replay = loadReplay('mini', { usdPerCall: 0.005, usdPerModelCall: 0.01 });
     const { cost, report } = await runPipeline(options(replay));
-    // 6 model queries + the user's own wording + the 2 earnings searches, one billed web call each.
-    expect(cost.searchCalls).toBe(9);
-    expect(cost.searchUsd).toBeCloseTo(9 * 0.005, 10);
+    // The quick depth sends 6 queries (5 of the model's and the user's own wording) + the 2 earnings searches, one billed web call each.
+    expect(cost.searchCalls).toBe(8);
+    expect(cost.searchUsd).toBeCloseTo(8 * 0.005, 10);
     // understand + queries + 4 classify calls + 3 extract calls (one per direct or partial rival).
     expect(cost.modelUsd).toBeCloseTo(9 * 0.01, 10);
     expect(cost.usd).toBeCloseTo(cost.modelUsd + cost.searchUsd, 10);
@@ -452,8 +452,8 @@ describe('runPipeline when a model call fails', () => {
     });
     const priced = { ...opts, searchProvider: { ...opts.searchProvider, usdPerCall: 0.005 } };
     const caught = await runPipeline(priced).then(() => undefined, (e: unknown) => e);
-    // understand + queries at 0.01 each, and 7 billed web searches at 0.005 (as in the run that succeeds).
-    expect(spentOf(caught)).toBeCloseTo(2 * 0.01 + 7 * 0.005, 10);
+    // understand + queries at 0.01 each, and 6 billed web searches at 0.005 (quick sends 6 queries; the rest were never sent).
+    expect(spentOf(caught)).toBeCloseTo(2 * 0.01 + 6 * 0.005, 10);
   });
 
   it('puts the spend on the error when a rejected key stops the run', async () => {
@@ -664,9 +664,9 @@ describe('runPipeline broadened retry', () => {
     const retry = readDecisions(runDir).find((d) => d.step === 'broadened-retry');
     expect(retry?.data).toMatchObject({ queries: BROAD, newCandidates: 1 });
     expect(readFileSync(join(runDir, 'queries.jsonl'), 'utf8')).toContain('bike repair booking');
-    // 7 queries first (6 from the model and the user's own wording), 2 broadened, 2 earnings; the extra source is not billed.
-    expect(cost.searchCalls).toBe(11);
-    expect(cost.searchUsd).toBeCloseTo(11 * 0.005, 10);
+    // 6 queries first (quick keeps 6 of the 7: 5 from the model and the user's own wording), 2 broadened, 2 earnings; the extra source is not billed.
+    expect(cost.searchCalls).toBe(10);
+    expect(cost.searchUsd).toBeCloseTo(10 * 0.005, 10);
   });
 
   it('still says "after the broadened retry" when the retry found nothing either', async () => {
@@ -817,7 +817,8 @@ describe('runPipeline earnings step', () => {
     const { opts, searched } = buildWorld(world());
     const { cost } = await runPipeline(opts);
     expect(searched.filter((q) => q.includes('site:trustmrr.com') || q.includes('revenue indie founder'))).toHaveLength(2);
-    expect(cost.searchCalls).toBe(9);
+    // 6 first-pass queries (quick keeps 6 of the 7) + the 2 earnings searches.
+    expect(cost.searchCalls).toBe(8);
   });
 
   it('reads a page the run already opened without opening it twice', async () => {
@@ -944,5 +945,62 @@ describe('runPipeline verdict and flags', () => {
     const { report } = await runPipeline(opts);
     expect(report.earnings).toHaveLength(1);
     expect(report.flags.someoneSmallEarns).toBe(true);
+  });
+});
+
+describe('runPipeline depth presets and run notes', () => {
+  const unusedHits = (): SearchHit[] => [];
+
+  it('does not trim a full run to 6: all 6 of the model\'s queries and the user\'s own wording are sent', async () => {
+    const replay = loadReplay('mini');
+    const batches: number[] = [];
+    const spy = { id: 'web' as const, main: true, search: async (queries: unknown[]) => {
+      batches.push(queries.length);
+      return { hits: unusedHits(), calls: 0, perQuery: [] };
+    } };
+    await runPipeline(options(replay, { depth: 'full', sources: [spy as never] }));
+    expect(batches[0]).toBe(7);
+  });
+
+  it('trims a quick run to 6 queries per source, and keeps the user\'s own wording among them', async () => {
+    const replay = loadReplay('mini');
+    const batches: number[] = [];
+    const spy = { id: 'web' as const, main: true, search: async (queries: unknown[]) => {
+      batches.push(queries.length);
+      return { hits: unusedHits(), calls: 0, perQuery: [] };
+    } };
+    const seen: string[] = [];
+    const spy2 = { ...spy, search: async (queries: { text: string; angle: string }[]) => {
+      seen.push(...queries.map((q) => q.angle));
+      return spy.search(queries);
+    } };
+    await runPipeline(options(replay, { depth: 'quick', sources: [spy2 as never] }));
+    expect(batches[0]).toBe(6);
+    expect(seen.slice(0, 6)).toContain('user-wording');
+  });
+
+  it('adds the run notes (the browser fallback message) to what could not be checked', async () => {
+    const replay = loadReplay('mini');
+    const note = { what: '--browser requested but playwright is not installed', reason: 'pages that load only with scripts were read as the plain fetch saw them' };
+    const { report } = await runPipeline(options(replay, { notes: () => [note] }));
+    expect(report.unchecked).toContainEqual(note);
+    const text = renderMarkdown(report);
+    expect(text).toContain('--browser requested but playwright is not installed');
+  });
+
+  it('reads the notes at the end of the run, so a note found while fetching is included', async () => {
+    const replay = loadReplay('mini');
+    let fetching = false;
+    const inner = replay.fetch;
+    const { report } = await runPipeline(
+      options(replay, {
+        fetch: async (url) => {
+          fetching = true;
+          return inner(url);
+        },
+        notes: () => (fetching ? [{ what: 'note', reason: 'seen after a fetch' }] : []),
+      }),
+    );
+    expect(report.unchecked.some((u) => u.what === 'note')).toBe(true);
   });
 });

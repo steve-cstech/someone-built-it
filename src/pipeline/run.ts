@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { DEPTHS } from '../config.js';
 import { mapLimit } from '../limit.js';
 import { rivalKey, storeIds } from '../match.js';
 import { redactDeep, redactSecrets } from '../redact.js';
@@ -36,9 +37,21 @@ import { understand } from './understand.js';
 /** What the report's "What I could not check" calls a retry that did not run. */
 const BROADENED_RETRY = 'broadened retry';
 
-/** Spec: --max-pages is 40 for quick and 120 for full. */
+/** Spec: --max-pages is 40 for quick and 120 for full (`DEPTHS`). */
 export function defaultMaxPages(depth: Depth): number {
-  return depth === 'full' ? 120 : 40;
+  return DEPTHS[depth].maxPages;
+}
+
+/**
+ * At most `max` queries per source. The user's own wording is never the one dropped: it is the query nearest to what
+ * they typed, and code (not the model) added it for that reason.
+ */
+function capQueries(queries: Query[], max: number): Query[] {
+  if (queries.length <= max) return queries;
+  const own = queries.find((q) => q.angle === 'user-wording');
+  const others = queries.filter((q) => q !== own);
+  const keep = new Set(others.slice(0, own ? max - 1 : max));
+  return queries.filter((q) => q === own || keep.has(q));
 }
 
 export interface RunOptions {
@@ -61,6 +74,11 @@ export interface RunOptions {
   /** Classify calls in flight at once. Default 6 (spec: at most 6 requests in flight). */
   concurrency?: number;
   onProgress?: (line: string) => void;
+  /**
+   * Notes for "What I could not check" that only become known during the run (`--browser` without playwright). Read
+   * once, after every page has been fetched.
+   */
+  notes?: () => Unchecked[];
 }
 
 /**
@@ -173,7 +191,8 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
   trail.decision('understand', opts.idea, idea);
 
   say('Writing searches');
-  const queries = await writeQueries(idea, opts.country, model);
+  const preset = DEPTHS[opts.depth];
+  const queries = capQueries(await writeQueries(idea, opts.country, model), preset.queriesPerSource);
 
   say(`Searching (${queries.length} queries, ${opts.sources.length} sources)`);
   const searched = await searchAll(queries, opts.country, opts.sources, trail);
@@ -304,7 +323,7 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
       say('No direct rival yet, trying broader searches');
       let broad: Query[] | undefined;
       try {
-        broad = await broadenQueries(idea, model);
+        broad = capQueries(await broadenQueries(idea, model), preset.queriesPerSource);
       } catch (err) {
         if (isFatalModelError(err)) throw err;
         const reason = failureReason(err, opts.secrets);
@@ -368,7 +387,10 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
   let earnings: Earning[] = [];
   let earningsPages: OpenedPage[] = [];
   const webSources = opts.sources.filter((s) => s.id === 'web');
-  if (webSources.length === 0) {
+  if (!preset.earnings) {
+    trail.decision('earnings', 'skipped', { outcome: 'skipped', reason: `not part of --depth ${opts.depth}` });
+    unchecked.push({ what: 'earnings search', reason: `not run: not part of --depth ${opts.depth}` });
+  } else if (webSources.length === 0) {
     unchecked.push({ what: 'earnings search', reason: 'not run: no web search source is configured' });
   } else if (fetchAttempts >= maxPages) {
     // As with the broadened retry: no billed search whose pages could only be listed as not opened.
@@ -399,6 +421,8 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
     unchecked.push(...result.unchecked);
     cappedAt ??= result.cappedAt;
   }
+
+  unchecked.push(...(opts.notes?.() ?? []));
 
   const openedUrls = new Set<string>();
   for (const { page } of opened) {

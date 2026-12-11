@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { packagePath } from './paths.js';
-import type { Thresholds } from './types.js';
+import type { Depth, SourceId, Thresholds } from './types.js';
 
 const pkg = JSON.parse(readFileSync(packagePath('package.json'), 'utf8')) as { version: string; homepage: string };
 
@@ -16,6 +16,16 @@ export const CLASSIFY_PAGE_CHARS = 20_000;
 export const CLASSIFY_MAX_LINKS = 200;
 /** Evidence shorter than this (after whitespace is collapsed) cannot be a sentence, so a lone word that happens to be on the page is not accepted. */
 export const CLASSIFY_MIN_EVIDENCE_CHARS = 20;
+
+/**
+ * What each `--depth` does (spec: quick targets about 2 minutes, full opens more pages and checks more sources).
+ * `maxPages` is the default for `--max-pages`; `queriesPerSource` is the most queries sent to any one source (the
+ * user's own wording is always kept); `sources` are the places searched; `earnings` switches the earnings step.
+ */
+export const DEPTHS: Record<Depth, { maxPages: number; queriesPerSource: number; sources: SourceId[]; earnings: boolean }> = {
+  quick: { maxPages: 40, queriesPerSource: 6, sources: ['web', 'appstore'], earnings: true },
+  full: { maxPages: 120, queriesPerSource: 12, sources: ['web', 'appstore', 'github'], earnings: true },
+};
 
 export interface Config {
   anthropicKey: string;

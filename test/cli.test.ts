@@ -165,8 +165,8 @@ describe('a run with the network stubbed', () => {
     // understand, queries, one classify and one extract, each saved under label#hash.
     expect(Object.keys(model).map((k) => k.split('#')[0]).sort()).toEqual(['classify', 'extract', 'queries', 'understand']);
     const hits = JSON.parse(readFileSync(join(rec, 'hits.json'), 'utf8')) as { web: Record<string, unknown[]> };
-    // 7 searches for the idea plus the 2 earnings searches.
-    expect(Object.keys(hits.web)).toHaveLength(9);
+    // 6 searches for the idea (the quick depth sends at most 6 per source) plus the 2 earnings searches.
+    expect(Object.keys(hits.web)).toHaveLength(8);
     expect(readdirSync(join(rec, 'pages')).length).toBeGreaterThanOrEqual(1);
     // The recording never holds a key.
     for (const f of [join(rec, 'model.json'), join(rec, 'hits.json')]) {
@@ -199,6 +199,32 @@ describe('showPrivacyNoticeOnce', () => {
     const blocker = join(work, 'a-file');
     writeFileSync(blocker, 'x');
     expect(() => showPrivacyNoticeOnce({ firstRunMarker: join(blocker, 'sub', 'first-run') }, (s) => lines.push(s), ['a', 'b'])).not.toThrow();
+    expect(lines).toHaveLength(1);
+  });
+});
+
+describe('showPrivacyNoticeOnce when a later run adds a recipient', () => {
+  it('shows the notice again when a recipient is new (GitHub at full depth), and then not again', () => {
+    const marker = join(work, 'cfg', 'first-run');
+    const lines: string[] = [];
+    const quick = ['anthropic', 'brave', 'the Apple App Store search'];
+    const full = [...quick, 'GitHub repository search'];
+    showPrivacyNoticeOnce({ firstRunMarker: marker }, (s) => lines.push(s), quick);
+    showPrivacyNoticeOnce({ firstRunMarker: marker }, (s) => lines.push(s), quick);
+    expect(lines).toHaveLength(1);
+    showPrivacyNoticeOnce({ firstRunMarker: marker }, (s) => lines.push(s), full);
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toContain('GitHub repository search');
+    showPrivacyNoticeOnce({ firstRunMarker: marker }, (s) => lines.push(s), full);
+    showPrivacyNoticeOnce({ firstRunMarker: marker }, (s) => lines.push(s), quick);
+    expect(lines).toHaveLength(2);
+  });
+
+  it('treats a marker from an older version (a timestamp only) as covering no recipient', () => {
+    const marker = join(work, 'old-marker');
+    writeFileSync(marker, '2026-12-11T10:00:00.000Z\n');
+    const lines: string[] = [];
+    showPrivacyNoticeOnce({ firstRunMarker: marker }, (s) => lines.push(s), ['a', 'b']);
     expect(lines).toHaveLength(1);
   });
 });

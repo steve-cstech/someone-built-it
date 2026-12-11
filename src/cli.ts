@@ -3,9 +3,9 @@ import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CommanderError, Command, InvalidArgumentError, Option } from 'commander';
-import { loadConfig, USER_AGENT, type Config } from './config.js';
+import { DEPTHS, loadConfig, USER_AGENT, type Config } from './config.js';
 import { VERSION } from './index.js';
-import { defaultMaxPages, runPipeline } from './pipeline/run.js';
+import { runPipeline } from './pipeline/run.js';
 import { showPrivacyNoticeOnce } from './privacy.js';
 import { createAnthropicProvider } from './providers/anthropic.js';
 import { createBraveProvider } from './providers/brave.js';
@@ -15,11 +15,15 @@ import { redactSecrets } from './redact.js';
 import { renderJson } from './report/json.js';
 import { renderMarkdown } from './report/markdown.js';
 import { createAppStoreSource } from './sources/appstore.js';
+import { createBrowserFetch } from './sources/browser.js';
 import { PageCache } from './sources/cache.js';
 import { fetchPage } from './sources/fetch.js';
+import { createGitHubSource } from './sources/github.js';
 import { createRobotsCache } from './sources/robots.js';
+import type { Source } from './sources/source.js';
 import { createWebSource } from './sources/web.js';
-import type { Country, Depth } from './types.js';
+import type { SearchProvider } from './providers/search.js';
+import type { Country, Depth, SourceId } from './types.js';
 
 /** Exit codes: 0 report written; 1 run failed; 2 bad arguments; 3 missing key. */
 export const EXIT = { ok: 0, failed: 1, badArguments: 2, missingKey: 3 } as const;
@@ -76,6 +80,22 @@ function missingKeys(cfg: Config): string[] {
   return missing;
 }
 
+/** Who receives the idea or a search made from it, for the privacy notice, by source. */
+const RECIPIENT_OF: Partial<Record<SourceId, string>> = {
+  appstore: 'the Apple App Store search',
+  github: 'GitHub repository search',
+};
+
+/** The sources a depth searches (`DEPTHS`), built in that order. */
+function sourcesFor(depth: Depth, searchProvider: SearchProvider, cfg: Config): Source[] {
+  const make: Record<SourceId, () => Source> = {
+    web: () => createWebSource(searchProvider),
+    appstore: () => createAppStoreSource(),
+    github: () => createGitHubSource(cfg.githubToken),
+  };
+  return DEPTHS[depth].sources.map((id) => make[id]());
+}
+
 async function execute(rawIdea: string, opts: Options, io: CliIo): Promise<number> {
   const fail = (code: number, message: string): number => {
     io.stderr(`someone-built-it: ${message}\n`);
@@ -109,25 +129,41 @@ async function execute(rawIdea: string, opts: Options, io: CliIo): Promise<numbe
     const recordDir = opts.record ? resolve(opts.record) : undefined;
     if (recordDir) model = new RecordingModelProvider(model, join(recordDir, 'model.json'));
 
+    const sources = sourcesFor(opts.depth, searchProvider, cfg);
     // The idea, or searches made from it, go to each of these and nowhere else.
-    showPrivacyNoticeOnce(cfg, io.stderr, [model.name, searchProvider.name, 'the Apple App Store search']);
+    const recipients = [model.name, searchProvider.name];
+    for (const source of sources) {
+      const recipient = RECIPIENT_OF[source.id];
+      if (recipient) recipients.push(recipient);
+    }
+    showPrivacyNoticeOnce(cfg, io.stderr, recipients);
 
     const cache = new PageCache(cfg.cacheDir);
     const robotsCache = createRobotsCache();
-    const result = await runPipeline({
-      idea,
-      country,
-      depth: opts.depth,
-      maxPages: opts.maxPages ?? defaultMaxPages(opts.depth),
-      model,
-      searchProvider,
-      sources: [createWebSource(searchProvider), createAppStoreSource()],
-      fetch: (url) => fetchPage(url, { cache, userAgent: USER_AGENT, timeoutMs: FETCH_TIMEOUT_MS, maxBytes: FETCH_MAX_BYTES, robotsCache }),
-      runsDir: cfg.runsDir,
-      secrets: cfg.secrets(),
-      thresholds: cfg.thresholds,
-      onProgress: (line) => io.stderr(`${line}\n`),
-    });
+    // --browser: a page that loaded with almost no text is opened once in a headless browser (an optional dependency).
+    // Page addresses go to the browser; the idea text does not, so the privacy notice is unchanged.
+    const browser = opts.browser ? createBrowserFetch(fetchPage) : undefined;
+    const pageFetch = browser ?? fetchPage;
+    let result;
+    try {
+      result = await runPipeline({
+        idea,
+        country,
+        depth: opts.depth,
+        maxPages: opts.maxPages ?? DEPTHS[opts.depth].maxPages,
+        model,
+        searchProvider,
+        sources,
+        fetch: (url) => pageFetch(url, { cache, userAgent: USER_AGENT, timeoutMs: FETCH_TIMEOUT_MS, maxBytes: FETCH_MAX_BYTES, robotsCache }),
+        ...(browser ? { notes: () => browser.notes() } : {}),
+        runsDir: cfg.runsDir,
+        secrets: cfg.secrets(),
+        thresholds: cfg.thresholds,
+        onProgress: (line) => io.stderr(`${line}\n`),
+      });
+    } finally {
+      await browser?.close();
+    }
 
     if (recordDir) {
       const copied = copyRunForReplay(result.runDir, recordDir);
@@ -165,11 +201,11 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     .version(VERSION)
     .argument('<idea>', `the app idea in one sentence (${MIN_IDEA_CHARS} characters or more)`)
     .option('--country <code>', 'two-letter country code to check', 'gb')
-    .addOption(new Option('--depth <depth>', 'quick targets about 2 minutes; full opens more pages').choices(['quick', 'full']).default('quick'))
+    .addOption(new Option('--depth <depth>', 'quick targets about 2 minutes; full opens more pages and also searches GitHub').choices(['quick', 'full']).default('quick'))
     .option('--json', 'print the report as JSON instead of markdown', false)
     .option('--out <file>', 'write the markdown report to a file (with --json, the JSON goes to <file>.json)')
     .option('--max-pages <n>', 'most pages to open (default 40 for quick, 120 for full)', parseMaxPages)
-    .option('--browser', 'open pages in a headless browser (not available yet)', false)
+    .option('--browser', 'retry pages that load with no text in a headless browser (needs the optional playwright package)', false)
     .addOption(new Option('--record <dir>', 'save the model replies, search hits and pages of this run for offline replay').hideHelp())
     .exitOverride()
     .configureOutput({ writeOut: io.stdout, writeErr: io.stderr })

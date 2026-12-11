@@ -16,19 +16,19 @@ export interface FetchOptions {
 }
 
 const MAX_REDIRECTS = 5;
-const MIN_TEXT_CHARS = 200;
-const HTML_TYPES = /^(text\/html|application\/xhtml\+xml)\b/i;
+export const MIN_TEXT_CHARS = 200;
+export const HTML_TYPES = /^(text\/html|application\/xhtml\+xml)\b/i;
 const BLOCK_TAGS =
   'address,article,aside,blockquote,br,dd,details,div,dl,dt,fieldset,figcaption,figure,footer,form,h1,h2,h3,h4,h5,h6,header,hr,li,main,nav,ol,p,pre,section,summary,table,td,th,tr,ul';
 
 const defaultRobotsCaches = new WeakMap<PageCache, RobotsCache>();
 
-function failedPage(url: string, finalUrl: string, status: number): OpenedPage {
+export function failedPage(url: string, finalUrl: string, status: number): OpenedPage {
   return { url, finalUrl, status, title: '', text: '', links: [], fetchedAt: new Date().toISOString(), fromCache: false, empty: true };
 }
 
 /** A page this tool refused to request: status 0, with the reason that goes under "What I could not check". */
-function refusedPage(url: string, finalUrl: string): OpenedPage {
+export function refusedPage(url: string, finalUrl: string): OpenedPage {
   return { ...failedPage(url, finalUrl, 0), reason: REFUSAL_REASON };
 }
 
@@ -80,7 +80,7 @@ function collapse(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-function parseHtml(html: string, finalUrl: string): { title: string; text: string; links: string[] } {
+export function parseHtml(html: string, finalUrl: string): { title: string; text: string; links: string[] } {
   const $ = load(html);
   const title = collapse($('title').first().text());
 
