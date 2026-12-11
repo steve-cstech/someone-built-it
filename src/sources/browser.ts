@@ -4,8 +4,9 @@ import { fetchRefusal, guardedFetch } from './netguard.js';
 import { isAllowed, ROBOTS_TIMEOUT_MS } from './robots.js';
 
 /**
- * The optional headless browser (`--browser`). A page whose plain fetch loaded (2xx) but held almost no text is
- * usually built by scripts; it is opened once in Chromium through Playwright and the rendered page is read instead.
+ * The optional headless browser (`--browser`). A page whose plain fetch loaded an HTML body (2xx) but held almost no
+ * text (`thin`, set by fetch.ts) is usually built by scripts; it is opened once in Chromium through Playwright and the
+ * rendered page is read instead. A PDF, an oversize body or a failed fetch is not retried.
  *
  * Network safety. Playwright is an optional dependency and is loaded only when a page needs it. A browser makes its own
  * requests (scripts, XHR, redirects, DNS), so none of its networking is used. Every request the page makes is
@@ -22,22 +23,38 @@ import { isAllowed, ROBOTS_TIMEOUT_MS } from './robots.js';
  *   - the page's own address is checked against robots.txt, on every redirect hop too;
  *   - service workers are blocked (they would answer requests out of sight of the route), downloads are off, popups
  *     are refused, and every web socket is closed unconnected.
- * Not covered: nothing the browser does without a request the route sees. That is believed to be only `data:` and
- * `blob:` addresses, which make no network request. Subresource requests are not checked against robots.txt (as for any browser).
- * The cookie jar is per page and empty. None of this has been run against a real browser in this build (no network or
- * browser is used in tests); see docs/providers.md.
+ * Not fully covered: traffic that Chromium's network stack makes without a request the route sees. `data:` and `blob:`
+ * addresses make no network request. Possible others (unverified, nothing here was run against a real browser): WebRTC
+ * (STUN or TURN over UDP), WebTransport and QUIC, and resource hints (`preconnect`, `dns-prefetch`), which could touch
+ * a host or port without the page reading anything back (blind probing, and a DNS lookup outside the guarded lookup).
+ * Two measures reduce that: Chromium is started with `--force-webrtc-ip-handling-policy=disable_non_proxied_udp` and
+ * `--dns-prefetch-disable`, and an init script removes RTCPeerConnection and WebTransport from every frame. Neither
+ * measure has been confirmed against a real browser. Subresource requests are not checked against robots.txt (as for
+ * any browser). The cookie jar is per page and empty. See docs/providers.md.
+ *
+ * Bounds. A hostile page must not stall or crash the run: the route handler never throws (a failure aborts the request,
+ * and a closed context is tolerated), `page.content()` and the whole render have deadlines, and a rendered DOM over
+ * `maxBytes` is refused.
  */
 
 export const BROWSER_MISSING_NOTE = '--browser requested but playwright is not installed';
 const BROWSER_NOT_STARTED_NOTE = '--browser requested but the browser could not be started';
 const BROWSER_OLD_NOTE = '--browser requested but the installed playwright is too old';
-const NOTE_REASON = 'pages that need scripts to show their text were read as the plain fetch saw them';
+const NOTE_REASON = 'pages that need scripts to show their text can only be read as the plain fetch sees them';
 
 const MODULE_NAME = 'playwright';
 const MAX_REDIRECT_HOPS = 5;
 /** Requests one page may make before the rest are refused. */
 const MAX_REQUESTS = 80;
 const IDLE_WAIT_MS = 3000;
+/** One render may take this many times the fetch timeout (plus the idle wait) in all, however many hops it follows. */
+const RENDER_DEADLINE_FACTOR = 4;
+/** Switches that close network paths the route cannot see. Unverified against a real Chromium. */
+const LAUNCH_ARGS = ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--dns-prefetch-disable'];
+/** Run in every frame before the page's own scripts: removes the APIs that open sockets outside the route. */
+const INIT_SCRIPT = `for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport']) {
+  try { Object.defineProperty(window, name, { value: undefined, configurable: false, writable: false }); } catch (e) {}
+}`;
 const BLOCKED_TYPES: ReadonlySet<string> = new Set(['image', 'media', 'font']);
 /** Dropped from a reply handed to the browser: the body is already decoded, and other sites' cookies are not kept. */
 const DROPPED_HEADERS: ReadonlySet<string> = new Set(['content-encoding', 'content-length', 'transfer-encoding', 'connection', 'keep-alive', 'set-cookie', 'set-cookie2']);
@@ -67,6 +84,7 @@ interface PwPage {
   waitForLoadState(state: 'networkidle', options: { timeout: number }): Promise<void>;
 }
 interface PwContext {
+  addInitScript(script: string): Promise<void>;
   route(url: string, handler: (route: PwRoute) => Promise<void>): Promise<void>;
   routeWebSocket?(url: RegExp, handler: (ws: { close(): void }) => void): Promise<void>;
   newPage(): Promise<PwPage>;
@@ -77,7 +95,7 @@ interface PwBrowser {
   close(): Promise<void>;
 }
 interface PwModule {
-  chromium?: { launch(options: { headless: boolean }): Promise<PwBrowser> };
+  chromium?: { launch(options: { headless: boolean; args: string[] }): Promise<PwBrowser> };
   default?: PwModule;
 }
 
@@ -90,6 +108,11 @@ export interface BrowserDeps {
 
 /** `fetchPage` that retries an empty page in a browser. `notes()` is for the report, `close()` ends the browser. */
 export type BrowserFetch = typeof fetchPage & {
+  /**
+   * Loads the playwright module now (it does not start a browser), so a missing package is noted even if no page turns
+   * out to need the browser. Never throws. Call it once before the run.
+   */
+  probe(): Promise<void>;
   /** What could not be done as asked (playwright missing, browser not started), for "What I could not check". */
   notes(): Unchecked[];
   close(): Promise<void>;
@@ -98,6 +121,16 @@ export type BrowserFetch = typeof fetchPage & {
 function short(err: unknown): string {
   const message = err instanceof Error ? err.message : String(err);
   return message.replace(/\s+/g, ' ').trim().slice(0, 200) || 'unknown error';
+}
+
+/** The result of `work`, or undefined once `ms` have passed (the work is then left to finish or fail unseen). */
+function withDeadline<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ms);
+  });
+  // Promise.race subscribes to `work`, so a rejection after the deadline is handled, not unhandled.
+  return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
 }
 
 /** The body as bytes, or undefined once it is over `maxBytes`. */
@@ -134,6 +167,7 @@ interface NavState {
 export function createBrowserFetch(fallback: typeof fetchPage, deps: BrowserDeps = {}): BrowserFetch {
   const loadPlaywright = deps.loadPlaywright ?? (() => import(MODULE_NAME));
   const notes: Unchecked[] = [];
+  let loading: Promise<NonNullable<PwModule['chromium']> | undefined> | undefined;
   let starting: Promise<PwBrowser | undefined> | undefined;
   let unsafe = false;
 
@@ -141,8 +175,9 @@ export function createBrowserFetch(fallback: typeof fetchPage, deps: BrowserDeps
     if (!notes.some((n) => n.what === what)) notes.push({ what, reason });
   }
 
-  function start(): Promise<PwBrowser | undefined> {
-    starting ??= (async () => {
+  /** The chromium launcher, or undefined (with a note) when playwright cannot be loaded. Never throws. */
+  function load(): Promise<NonNullable<PwModule['chromium']> | undefined> {
+    loading ??= (async () => {
       let loaded: PwModule;
       try {
         loaded = (await loadPlaywright()) as PwModule;
@@ -151,12 +186,18 @@ export function createBrowserFetch(fallback: typeof fetchPage, deps: BrowserDeps
         return undefined;
       }
       const chromium = loaded?.chromium ?? loaded?.default?.chromium;
-      if (!chromium) {
-        note(BROWSER_MISSING_NOTE, NOTE_REASON);
-        return undefined;
-      }
+      if (!chromium) note(BROWSER_MISSING_NOTE, NOTE_REASON);
+      return chromium;
+    })();
+    return loading;
+  }
+
+  function start(): Promise<PwBrowser | undefined> {
+    starting ??= (async () => {
+      const chromium = await load();
+      if (!chromium) return undefined;
       try {
-        return await chromium.launch({ headless: true });
+        return await chromium.launch({ headless: true, args: LAUNCH_ARGS });
       } catch (err) {
         note(BROWSER_NOT_STARTED_NOTE, short(err));
         return undefined;
@@ -182,10 +223,11 @@ export function createBrowserFetch(fallback: typeof fetchPage, deps: BrowserDeps
         return undefined;
       }
       const state: NavState = { robotsBlocked: false, requests: 0 };
+      await context.addInitScript(INIT_SCRIPT);
       const page = await context.newPage();
 
       await context.routeWebSocket(/.*/, (ws) => ws.close());
-      await context.route('**/*', async (route) => {
+      const answer = async (route: PwRoute): Promise<void> => {
         const request = route.request();
         const target = request.url();
         const block = (): Promise<void> => route.abort('blockedbyclient');
@@ -250,6 +292,16 @@ export function createBrowserFetch(fallback: typeof fetchPage, deps: BrowserDeps
           if (!DROPPED_HEADERS.has(name.toLowerCase())) out[name] = value;
         });
         return route.fulfill({ status: response.status, headers: out, body });
+      };
+      // Playwright does not hand a handler's rejection to goto, so one that escaped here would be an unhandled
+      // rejection and end the process. Whatever goes wrong (a body stream that fails, a context closed under a request
+      // in flight), the request is aborted, and an abort that fails too is ignored.
+      await context.route('**/*', async (route) => {
+        try {
+          await answer(route);
+        } catch {
+          await route.abort('failed').catch(() => undefined);
+        }
       });
 
       let current = url;
@@ -278,7 +330,11 @@ export function createBrowserFetch(fallback: typeof fetchPage, deps: BrowserDeps
       }
       const finalUrl = page.url();
       if (fetchRefusal(finalUrl)) return undefined;
-      const parsed = parseHtml(await page.content(), finalUrl);
+      // content() has no timeout of its own and needs the renderer to answer; a page that spins the main thread, or builds
+      // a huge DOM, must cost this fetch no more than its deadline and the size limit the plain fetch has too.
+      const rendered = await withDeadline(page.content(), options.timeoutMs);
+      if (rendered === undefined || Buffer.byteLength(rendered) > options.maxBytes) return undefined;
+      const parsed = parseHtml(rendered, finalUrl);
       return { url, finalUrl, status, ...parsed, fetchedAt: new Date().toISOString(), fromCache: false, empty: parsed.text.length < MIN_TEXT_CHARS };
     } finally {
       await context.close().catch(() => undefined);
@@ -287,14 +343,14 @@ export function createBrowserFetch(fallback: typeof fetchPage, deps: BrowserDeps
 
   const browserFetch: typeof fetchPage = async (url, options) => {
     const plain = await fallback(url, options);
-    // Only a page that loaded and was thin is worth a browser. A robots.txt block, a refused address, a network
-    // error and an error status must stay as they are.
-    if (!plain.empty || plain.status < 200 || plain.status >= 300 || unsafe) return plain;
+    // Only a page whose HTML loaded and held little text is worth a browser. A PDF, an oversize body, a robots.txt
+    // block, a refused address, a network error and an error status must stay as they are.
+    if (!plain.thin || plain.status < 200 || plain.status >= 300 || unsafe) return plain;
     const browser = await start();
     if (!browser || unsafe) return plain;
     let rendered: OpenedPage | undefined;
     try {
-      rendered = await render(browser, url, options);
+      rendered = await withDeadline(render(browser, url, options), options.timeoutMs * RENDER_DEADLINE_FACTOR + Math.min(IDLE_WAIT_MS, options.timeoutMs));
     } catch {
       return plain;
     }
@@ -312,6 +368,9 @@ export function createBrowserFetch(fallback: typeof fetchPage, deps: BrowserDeps
   };
 
   return Object.assign(browserFetch, {
+    async probe(): Promise<void> {
+      await load();
+    },
     notes: (): Unchecked[] => notes.map((n) => ({ ...n })),
     async close(): Promise<void> {
       const browser = await starting?.catch(() => undefined);

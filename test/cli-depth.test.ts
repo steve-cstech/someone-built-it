@@ -12,10 +12,15 @@ vi.mock('../src/pipeline/run.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/pipeline/run.js')>()),
   runPipeline: vi.fn(),
 }));
+// The browser module is real except that playwright can never be loaded, so no test depends on what is installed.
+vi.mock('../src/sources/browser.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/sources/browser.js')>();
+  return { ...real, createBrowserFetch: (fallback: Parameters<typeof real.createBrowserFetch>[0]) => real.createBrowserFetch(fallback, { loadPlaywright: async () => Promise.reject(new Error('not installed')) }) };
+});
 const noticeSpy = vi.hoisted(() => vi.fn());
 vi.mock('../src/privacy.js', () => ({ showPrivacyNoticeOnce: noticeSpy }));
 
-const IDEA = 'A web app where allotment holders swap spare seedlings with neighbours';
+const IDEA = 'A booking page where local bicycle repair workshops list open slots for walk-in customers';
 const ENV = { ANTHROPIC_API_KEY: 'sk-ant-test-stub-key', BRAVE_SEARCH_API_KEY: 'brave-test-stub-key' };
 
 let work: string;
@@ -93,10 +98,10 @@ describe('--browser', () => {
     expect(opts.notes).toBeUndefined();
   });
 
-  it('with --browser the run gets a notes callback for the browser fallback message', async () => {
+  it('with --browser the run gets a notes callback, and playwright is checked before the run starts', async () => {
     const opts = await optionsFor(['--browser']);
     expect(typeof opts.notes).toBe('function');
-    // Nothing has needed the browser yet, so there is nothing to report.
-    expect(opts.notes?.()).toEqual([]);
+    // No page has been fetched, yet the user already hears that the flag will do nothing.
+    expect(opts.notes?.().map((n) => n.what)).toEqual(['--browser requested but playwright is not installed']);
   });
 });

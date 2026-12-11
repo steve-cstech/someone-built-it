@@ -17,6 +17,7 @@ const pageSchema = z.object({
   fetchedAt: z.string(),
   fromCache: z.boolean(),
   empty: z.boolean(),
+  thin: z.boolean().optional(),
 });
 
 /** sha256 of the normalised address; the page cache and the trail both name files this way. */

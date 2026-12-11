@@ -21,11 +21,13 @@ function page(over: Partial<OpenedPage> = {}): OpenedPage {
     fetchedAt: '2026-12-11T10:00:00.000Z',
     fromCache: false,
     empty: true,
+    // The plain fetch parsed an HTML body and found little text: the only kind of page worth a browser.
+    thin: true,
     ...over,
   };
 }
 
-const goodPage = (over: Partial<OpenedPage> = {}): OpenedPage => page({ title: 'Plain', text: LONG, empty: false, ...over });
+const goodPage = (over: Partial<OpenedPage> = {}): OpenedPage => page({ title: 'Plain', text: LONG, empty: false, thin: undefined, ...over });
 
 interface Put {
   put: ReturnType<typeof vi.fn>;
@@ -37,7 +39,7 @@ function opts(): { options: FetchOptions; cache: Put } {
 }
 
 /** What the fake network answers, by address. */
-type Reply = { status?: number; headers?: Record<string, string>; body?: string | Buffer };
+type Reply = { status?: number; headers?: Record<string, string>; body?: string | Buffer; streamError?: boolean };
 function html(body: string, status = 200): Reply {
   return { status, headers: { 'content-type': 'text/html; charset=utf-8' }, body };
 }
@@ -66,6 +68,9 @@ function fakePlaywright(opts: {
   subrequests?: Array<{ url: string; method?: string; type?: string; navigation?: boolean; otherPage?: boolean }>;
   launchError?: Error;
   gotoError?: Error;
+  /** goto and content() never settle, as a page that spins the main thread would. */
+  hangGoto?: boolean;
+  hangContent?: boolean;
 }) {
   const log = {
     launches: 0,
@@ -77,37 +82,42 @@ function fakePlaywright(opts: {
     outcomes: [] as Array<{ url: string; outcome: Outcome }>,
     webSocketRoutes: 0,
     closedSockets: 0,
+    initScripts: [] as string[],
   };
   let handler: Handler | undefined;
   let current = 'about:blank';
+
+  const mkRequest = (u: string, method = 'GET', type = 'document', navigation = true, other = false): FakeRequest => ({
+    url: () => u,
+    method: () => method,
+    resourceType: () => type,
+    isNavigationRequest: () => navigation,
+    headers: () => ({ accept: 'text/html' }),
+    frame: () => ({ parentFrame: () => null, page: () => (other ? {} : thePage) }),
+  });
+  const run = async (req: FakeRequest, route: { fulfillError?: Error; abortError?: Error } = {}): Promise<Outcome> => {
+    let outcome: Outcome | undefined;
+    await (handler as Handler)({
+      request: () => req,
+      abort: async (code = 'failed') => {
+        outcome = { aborted: code };
+        if (route.abortError) throw route.abortError;
+      },
+      fulfill: async (r) => {
+        outcome = { fulfilled: r };
+        if (route.fulfillError) throw route.fulfillError;
+      },
+    });
+    const result = outcome ?? { aborted: 'handler did nothing' };
+    log.outcomes.push({ url: req.url(), outcome: result });
+    return result;
+  };
 
   const thePage = {
     async goto(url: string): Promise<{ status(): number } | null> {
       log.gotos.push(url);
       if (opts.gotoError) throw opts.gotoError;
-      const mkRequest = (u: string, method = 'GET', type = 'document', navigation = true, other = false): FakeRequest => ({
-        url: () => u,
-        method: () => method,
-        resourceType: () => type,
-        isNavigationRequest: () => navigation,
-        headers: () => ({ accept: 'text/html' }),
-        frame: () => ({ parentFrame: () => null, page: () => (other ? {} : thePage) }),
-      });
-      const run = async (req: FakeRequest): Promise<Outcome> => {
-        let outcome: Outcome | undefined;
-        await (handler as Handler)({
-          request: () => req,
-          abort: async (code = 'failed') => {
-            outcome = { aborted: code };
-          },
-          fulfill: async (r) => {
-            outcome = { fulfilled: r };
-          },
-        });
-        const result = outcome ?? { aborted: 'handler did nothing' };
-        log.outcomes.push({ url: req.url(), outcome: result });
-        return result;
-      };
+      if (opts.hangGoto) return new Promise(() => undefined);
       const nav = await run(mkRequest(url));
       if ('aborted' in nav) throw new Error(`net::ERR_${nav.aborted.toUpperCase()}`);
       current = url;
@@ -115,6 +125,7 @@ function fakePlaywright(opts: {
       return { status: () => nav.fulfilled.status };
     },
     async content() {
+      if (opts.hangContent) return new Promise<string>(() => undefined);
       return opts.content ?? `<html><head><title>Rendered</title></head><body><p>${LONG}</p><a href="/next">Next</a></body></html>`;
     },
     url: () => current,
@@ -123,6 +134,9 @@ function fakePlaywright(opts: {
   const context = {
     async route(_pattern: unknown, h: Handler) {
       handler = h;
+    },
+    async addInitScript(script: string) {
+      log.initScripts.push(script);
     },
     async routeWebSocket(_pattern: unknown, h: (ws: { close(): void }) => void) {
       log.webSocketRoutes += 1;
@@ -154,7 +168,10 @@ function fakePlaywright(opts: {
       },
     },
   };
-  return { module, log, fireWebSocket: () => undefined };
+  /** Runs the route handler as Playwright does for a request made after goto has returned, outside goto's own try. */
+  const fire = (url: string, o: { type?: string; fulfillError?: Error; abortError?: Error } = {}): Promise<Outcome> =>
+    run(mkRequest(url, 'GET', o.type ?? 'script', false), o);
+  return { module, log, fire };
 }
 
 function fakeNetwork(replies: Record<string, Reply>) {
@@ -164,6 +181,18 @@ function fakeNetwork(replies: Record<string, Reply>) {
     calls.push({ url, init });
     const r = replies[url];
     if (!r) return new Response('not found', { status: 404, headers: { 'content-type': 'text/plain' } });
+    if (r.streamError) {
+      // A body that starts and then fails, as a dropped connection or a fired timeout does.
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('partial'));
+        },
+        pull() {
+          throw new Error('socket hang up');
+        },
+      });
+      return new Response(stream, { status: r.status ?? 200, headers: r.headers ?? {} });
+    }
     return new Response(typeof r.body === 'string' || r.body === undefined ? (r.body ?? '') : new Uint8Array(r.body), { status: r.status ?? 200, headers: r.headers ?? {} });
   }) as typeof fetch;
   return { fetchImpl, calls };
@@ -193,12 +222,29 @@ describe('createBrowserFetch when playwright is not installed', () => {
     expect(BROWSER_MISSING_NOTE).toBe('--browser requested but playwright is not installed');
   });
 
-  it('adds no note when no page needed the browser', async () => {
+  it('probe() notes the missing package even when no page needed the browser', async () => {
     fallback.mockResolvedValue(goodPage());
     const fetchPage = createBrowserFetch(fallback, { loadPlaywright: async () => Promise.reject(new Error('missing')) });
+    await fetchPage.probe();
     await fetchPage('https://spa.example/', opts().options);
-    // The module was never needed, so nothing is claimed about it.
+    // The user asked for --browser, so they are told it did nothing, however thin or full the pages were.
+    const notes = fetchPage.notes();
+    expect(notes).toHaveLength(1);
+    expect(notes[0]?.what).toBe(BROWSER_MISSING_NOTE);
+  });
+
+  it('probe() treats a module without chromium as not installed, and never throws', async () => {
+    const fetchPage = createBrowserFetch(fallback, { loadPlaywright: async () => ({}) });
+    await expect(fetchPage.probe()).resolves.toBeUndefined();
+    expect(fetchPage.notes().map((n) => n.what)).toEqual([BROWSER_MISSING_NOTE]);
+  });
+
+  it('probe() adds nothing and starts no browser when playwright can be loaded', async () => {
+    const fake = fakePlaywright({});
+    const fetchPage = createBrowserFetch(fallback, { loadPlaywright: async () => fake.module });
+    await fetchPage.probe();
     expect(fetchPage.notes()).toEqual([]);
+    expect(fake.log.launches).toBe(0);
   });
 
   it('close() is safe when nothing was ever opened', async () => {
@@ -321,6 +367,117 @@ describe('createBrowserFetch when playwright is available', () => {
     const fetchPage = createBrowserFetch(fallback, { loadPlaywright: async () => fake.module, fetchImpl: net.fetchImpl });
     await fetchPage('https://spa.example/', opts().options);
     expect(fake.log.gotos).toHaveLength(1);
+  });
+});
+
+describe('createBrowserFetch only retries a page the plain fetch parsed as thin HTML', () => {
+  it.each([
+    ['a non-HTML type such as a PDF', page({ thin: undefined })],
+    ['a body over the size limit', page({ thin: undefined, status: 200 })],
+  ])('does not start a browser for %s', async (_name, plain) => {
+    fallback.mockResolvedValue(plain);
+    const fake = fakePlaywright({});
+    const fetchPage = createBrowserFetch(fallback, { loadPlaywright: async () => fake.module });
+    const out = await fetchPage('https://spa.example/doc.pdf', opts().options);
+    expect(out).toEqual(plain);
+    expect(fake.log.launches).toBe(0);
+  });
+
+  it('adds no missing-playwright note for such a page', async () => {
+    fallback.mockResolvedValue(page({ thin: undefined }));
+    const fetchPage = createBrowserFetch(fallback, { loadPlaywright: async () => Promise.reject(new Error('missing')) });
+    await fetchPage('https://spa.example/doc.pdf', opts().options);
+    expect(fetchPage.notes()).toEqual([]);
+  });
+
+  it('does retry a page marked thin', async () => {
+    fallback.mockResolvedValue(page({ thin: true }));
+    const net = fakeNetwork({ 'https://spa.example/': html('shell') });
+    const fake = fakePlaywright({});
+    const fetchPage = createBrowserFetch(fallback, { loadPlaywright: async () => fake.module, fetchImpl: net.fetchImpl });
+    const out = await fetchPage('https://spa.example/', opts().options);
+    expect(fake.log.launches).toBe(1);
+    expect(out.empty).toBe(false);
+    expect(out.thin).toBeUndefined();
+  });
+});
+
+describe('createBrowserFetch route handler failures never escape', () => {
+  async function rendered() {
+    fallback.mockResolvedValue(page());
+    const net = fakeNetwork({
+      'https://spa.example/': html('shell'),
+      'https://cdn.example/broken.js': { headers: { 'content-type': 'text/javascript' }, streamError: true },
+      'https://cdn.example/ok.js': { headers: { 'content-type': 'text/javascript' }, body: 'ok' },
+    });
+    const fake = fakePlaywright({});
+    const fetchPage = createBrowserFetch(fallback, { loadPlaywright: async () => fake.module, fetchImpl: net.fetchImpl });
+    await fetchPage('https://spa.example/', opts().options);
+    return fake;
+  }
+
+  it('aborts the request when its body stream fails after goto has returned', async () => {
+    const fake = await rendered();
+    // Playwright does not pass a handler's rejection to goto; it would surface as an unhandled rejection.
+    await expect(fake.fire('https://cdn.example/broken.js')).resolves.toEqual({ aborted: 'failed' });
+  });
+
+  it('does not throw when fulfil fails because the context was closed meanwhile', async () => {
+    const fake = await rendered();
+    await expect(fake.fire('https://cdn.example/ok.js', { fulfillError: new Error('Target page, context or browser has been closed') })).resolves.toBeDefined();
+  });
+
+  it('does not throw when abort fails because the context was closed meanwhile', async () => {
+    const fake = await rendered();
+    await expect(fake.fire('http://10.0.0.5/x', { abortError: new Error('Target closed') })).resolves.toBeDefined();
+    await expect(fake.fire('https://cdn.example/broken.js', { abortError: new Error('Target closed') })).resolves.toBeDefined();
+  });
+});
+
+describe('createBrowserFetch bounds what a hostile page can do to the run', () => {
+  const short = (): { options: FetchOptions } => {
+    const { options } = opts();
+    return { options: { ...options, timeoutMs: 40 } };
+  };
+
+  it('gives up on a page whose content() never answers, keeps the plain page and closes the context', async () => {
+    fallback.mockResolvedValue(page());
+    const net = fakeNetwork({ 'https://spa.example/': html('shell') });
+    const fake = fakePlaywright({ hangContent: true });
+    const fetchPage = createBrowserFetch(fallback, { loadPlaywright: async () => fake.module, fetchImpl: net.fetchImpl });
+    expect(await fetchPage('https://spa.example/', short().options)).toEqual(page());
+    expect(fake.log.contextsClosed).toBe(1);
+  });
+
+  it('gives up on a render that never finishes at all', async () => {
+    fallback.mockResolvedValue(page());
+    const net = fakeNetwork({ 'https://spa.example/': html('shell') });
+    const fake = fakePlaywright({ hangGoto: true });
+    const fetchPage = createBrowserFetch(fallback, { loadPlaywright: async () => fake.module, fetchImpl: net.fetchImpl });
+    expect(await fetchPage('https://spa.example/', short().options)).toEqual(page());
+  });
+
+  it('keeps the plain page when the rendered DOM is over the size limit', async () => {
+    fallback.mockResolvedValue(page());
+    const net = fakeNetwork({ 'https://spa.example/': html('shell') });
+    const huge = `<html><body><p>${'word '.repeat(40_000)}</p></body></html>`;
+    const fake = fakePlaywright({ content: huge });
+    const fetchPage = createBrowserFetch(fallback, { loadPlaywright: async () => fake.module, fetchImpl: net.fetchImpl });
+    const { options } = opts(); // maxBytes 100_000
+    expect(huge.length).toBeGreaterThan(options.maxBytes);
+    expect(await fetchPage('https://spa.example/', options)).toEqual(page());
+  });
+
+  it('starts Chromium without the network paths the route cannot see, and removes the page APIs for them', async () => {
+    fallback.mockResolvedValue(page());
+    const net = fakeNetwork({ 'https://spa.example/': html('shell') });
+    const fake = fakePlaywright({});
+    const fetchPage = createBrowserFetch(fallback, { loadPlaywright: async () => fake.module, fetchImpl: net.fetchImpl });
+    await fetchPage('https://spa.example/', opts().options);
+    const launch = fake.log.launchOptions[0] as { args?: string[] };
+    expect(launch.args).toEqual(expect.arrayContaining(['--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--dns-prefetch-disable']));
+    expect(fake.log.initScripts).toHaveLength(1);
+    for (const api of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport']) expect(fake.log.initScripts[0]).toContain(api);
   });
 });
 

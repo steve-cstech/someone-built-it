@@ -39,6 +39,11 @@ export interface OpenedPage {
   fetchedAt: string;
   fromCache: boolean;
   empty: boolean;
+  /**
+   * Set by the plain fetch when it loaded an HTML body (2xx) and found under MIN_TEXT_CHARS of text: a page scripts may
+   * build, so the only kind the optional browser retries. Absent for a PDF, an image, an oversize body or any failure.
+   */
+  thin?: boolean;
   /** Why the page was not opened, when this tool refused to (a private address). Shown under "What I could not check". */
   reason?: string;
 }

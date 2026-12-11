@@ -160,6 +160,7 @@ async function loadPage(url: string, opts: FetchOptions, fetchImpl: typeof fetch
   if (body === undefined) return failedPage(url, current, response.status);
 
   const { title, text, links } = parseHtml(body, current);
+  const thin = text.length < MIN_TEXT_CHARS;
   return {
     url,
     finalUrl: current,
@@ -169,7 +170,8 @@ async function loadPage(url: string, opts: FetchOptions, fetchImpl: typeof fetch
     links,
     fetchedAt: new Date().toISOString(),
     fromCache: false,
-    empty: text.length < MIN_TEXT_CHARS,
+    empty: thin,
+    ...(thin ? { thin: true } : {}),
   };
 }
 

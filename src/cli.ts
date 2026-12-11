@@ -146,6 +146,8 @@ async function execute(rawIdea: string, opts: Options, io: CliIo): Promise<numbe
     const pageFetch = browser ?? fetchPage;
     let result;
     try {
+      // Tells the user up front, in the report, if playwright is missing, whether or not any page turns out thin.
+      await browser?.probe();
       result = await runPipeline({
         idea,
         country,

@@ -114,6 +114,25 @@ describe('fetchPage: loading an HTML page', () => {
     expect(result.title).toBe('App');
   });
 
+  it('marks only a parsed HTML body with little text as thin (the one kind of page a browser could improve)', async () => {
+    const thin = await fetchPage('https://a.com/spa', opts(stubFetch({ 'https://a.com/spa': html('<html><body><div id="root">Loading</div></body></html>') })));
+    expect(thin).toMatchObject({ empty: true, thin: true });
+    const full = await fetchPage('https://a.com/full', opts(stubFetch({ 'https://a.com/full': html(`<html><body>${FILLER}</body></html>`) })));
+    expect(full.thin).toBeUndefined();
+    const pdf = new Response('%PDF-1.7 x', { status: 200, headers: { 'content-type': 'application/pdf' } });
+    expect((await fetchPage('https://a.com/a.pdf', opts(stubFetch({ 'https://a.com/a.pdf': pdf })))).thin).toBeUndefined();
+    const big = html(`<html><body>${'word '.repeat(5000)}</body></html>`);
+    expect((await fetchPage('https://a.com/big', opts(stubFetch({ 'https://a.com/big': big }), { maxBytes: 10_000 }))).thin).toBeUndefined();
+    expect((await fetchPage('https://a.com/gone', opts(stubFetch({})))).thin).toBeUndefined();
+  });
+
+  it('keeps the thin mark when the page comes back from the cache', async () => {
+    const impl = stubFetch({ 'https://a.com/spa2': html('<html><body><div id="root">Loading</div></body></html>') });
+    await fetchPage('https://a.com/spa2', opts(impl));
+    const again = await fetchPage('https://a.com/spa2', opts(impl));
+    expect(again).toMatchObject({ fromCache: true, thin: true });
+  });
+
   it('serves a second call for the same address from the cache without fetching again', async () => {
     const seen: Seen[] = [];
     const impl = stubFetch({ 'https://a.com/x': html(`<html><body>${FILLER}</body></html>`) }, seen);
