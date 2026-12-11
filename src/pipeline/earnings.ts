@@ -7,6 +7,7 @@ import type { TrailWriter } from '../trail/writer.js';
 import type { Earning, Idea, OpenedPage, SearchHit, Unchecked } from '../types.js';
 import { figureOnPage, squash, textOnPage } from './extract.js';
 import { openCandidates, OPEN_CONCURRENCY, toCandidates } from './open.js';
+import { keyWords } from './words.js';
 
 /** What the report's "What I could not check" says for a page whose earnings the model could not give in a valid reply. */
 export const EARNINGS_FAILED = 'earnings could not be read from this page';
@@ -44,6 +45,33 @@ function onHost(url: string, host: string): boolean {
 
 function excludedHost(url: string): boolean {
   return EXCLUDED_LISTING_SITES.some((s) => onHost(url, s.host));
+}
+
+/**
+ * On a listing site, the path every listing page starts with. Other pages there (login, stats, tag pages) hold no
+ * revenue figure: on the fourth real run (11 Dec 2026) three of the four pages read were such pages.
+ */
+const LISTING_PAGE_PATHS: Readonly<Record<string, string>> = { 'trustmrr.com': '/startup/' };
+
+/** False for a page on a listing site that is not one of its listing pages. */
+function listingPageOrOther(url: string): boolean {
+  for (const [host, prefix] of Object.entries(LISTING_PAGE_PATHS)) {
+    if (!onHost(url, host)) continue;
+    try {
+      return new URL(url).pathname.startsWith(prefix);
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** How many of the idea's key words a hit's title, snippet and address hold. */
+function matchScore(h: SearchHit, words: ReadonlySet<string>): number {
+  const found = new Set(keyWords(`${h.title} ${h.snippet} ${h.url.replace(/[/._-]+/g, ' ')}`));
+  let n = 0;
+  for (const w of words) if (found.has(w)) n++;
+  return n;
 }
 
 // Nullable, not optional: the schema is also sent to the provider as a structured-output format, where every field is required.
@@ -189,11 +217,22 @@ export async function findEarnings(idea: Idea, hits: SearchHit[], opts: Earnings
       opts.trail.decision('earnings', h.url, { outcome: 'dropped', reason: 'listing site whose terms forbid automated fetching, or could not be read' });
       continue;
     }
+    if (!listingPageOrOther(h.url)) {
+      opts.trail.decision('earnings', h.url, { outcome: 'dropped', reason: 'not a listing page on a listing site' });
+      continue;
+    }
     allowed.push(h);
   }
 
+  // The pages that match the idea are read first, since only EARNINGS_MAX_PAGES are read. Ties keep the search order.
+  const ideaWords = new Set(keyWords(`${idea.job} ${idea.audience}`));
+  const ranked = allowed
+    .map((h, i) => ({ h, i, score: matchScore(h, ideaWords) }))
+    .sort((a, b) => b.score - a.score || a.i - b.i)
+    .map((r) => r.h);
+
   // toCandidates also drops anything that is not a public web host and lists it as unchecked.
-  const all = toCandidates(allowed, opts.trail, unchecked, { perPage: true });
+  const all = toCandidates(ranked, opts.trail, unchecked, { perPage: true });
   const chosen = all.slice(0, EARNINGS_MAX_PAGES);
   if (all.length > chosen.length) {
     unchecked.push({

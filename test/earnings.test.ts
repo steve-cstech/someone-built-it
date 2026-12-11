@@ -155,6 +155,39 @@ describe('earningsQueries', () => {
   });
 });
 
+describe('findEarnings page selection (fifth real run fixes)', () => {
+  it('opens only /startup/ pages on trustmrr.com, never its login, stats or tag pages', async () => {
+    const others = ['https://trustmrr.com/login', 'https://trustmrr.com/stats', 'https://trustmrr.com/tech/rails'];
+    const { result, asked } = run([...others.map((u) => hit(u)), hit(VERIFIED_PAGE.url)], [VERIFIED_PAGE], {
+      [VERIFIED_PAGE.finalUrl]: [reply({ amount: '$2,300 per month', kind: 'verified', verifier: 'Stripe', teamSize: 1 })],
+    });
+    await result;
+    expect(asked).toEqual([VERIFIED_PAGE.url]);
+    const lines = readFileSync(join(dir, 'run1', 'decisions.jsonl'), 'utf8');
+    for (const u of others) expect(lines).toContain(u);
+    expect(lines).toContain('not a listing page');
+  });
+
+  it('opens the pages that match the idea first when more were found than it reads', async () => {
+    const unrelated = Array.from({ length: 7 }, (_, i) => hit(`https://other${i + 1}.example/post`, 'Ten productivity tips'));
+    const relevant = { ...hit(BLOG_PAGE.url, 'How I built an invoicing app for dog walkers'), snippet: 'dog walking clients' };
+    const { result, asked } = run([...unrelated, relevant], [BLOG_PAGE], {
+      [BLOG_PAGE.finalUrl]: [reply({ amount: '$1,000 in sales', kind: 'self-reported' })],
+    });
+    const out = await result;
+    expect(asked[0]).toBe(BLOG_PAGE.url);
+    expect(asked).toHaveLength(EARNINGS_MAX_PAGES);
+    expect(out.earnings.map((e) => e.url)).toEqual([BLOG_PAGE.finalUrl]);
+  });
+
+  it('keeps search order among pages that match equally', async () => {
+    const hits = Array.from({ length: 3 }, (_, i) => hit(`https://same${i + 1}.example/post`, 'dog walkers invoicing'));
+    const { result, asked } = run(hits, [], {});
+    await result;
+    expect(asked).toEqual(hits.map((h) => h.url));
+  });
+});
+
 describe('findEarnings', () => {
   it('gives kind verified, with the verifier and team size, for a listing page that names one', async () => {
     const { result } = run(

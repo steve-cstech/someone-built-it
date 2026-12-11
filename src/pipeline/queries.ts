@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { ModelProvider } from '../providers/model.js';
 import type { Country, Idea, Query } from '../types.js';
 import { EARNINGS_LISTING_SITES } from './earnings.js';
+import { keyWords } from './words.js';
 
 export const MIN_QUERIES = 6;
 export const MAX_QUERIES = 12;
@@ -111,17 +112,14 @@ export async function broadenQueries(idea: Idea, model: ModelProvider): Promise<
     .map((q): Query => ({ text: q.text, angle: 'broadened' }));
 }
 
-/** A phrase for a search query: no quote marks inside it, whitespace collapsed. */
-function phrase(text: string): string {
-  return text.replace(/["\u201c\u201d]/g, ' ').replace(/\s+/g, ' ').trim();
-}
 
 /**
  * The two earnings searches (fixed templates, no model call): one aimed at the revenue-listing sites that were read
  * and allow automated fetching (`EARNINGS_LISTING_SITES`), one at founders writing about their own revenue.
  */
 export function earningsQueries(idea: Idea): Query[] {
-  const words = keyWords(idea.job).length > 0 ? keyWords(idea.job) : keyWords(idea.raw);
+  const fromJob = keyWords(idea.job).slice(0, EARNINGS_KEY_WORDS);
+  const words = fromJob.length > 0 ? fromJob : keyWords(idea.raw).slice(0, EARNINGS_KEY_WORDS);
   const job = words.join(' ');
   const sites = EARNINGS_LISTING_SITES.map((site) => `site:${site}`).join(' OR ');
   return [
@@ -130,23 +128,5 @@ export function earningsQueries(idea: Idea): Query[] {
   ];
 }
 
-/** Words that carry no meaning in a search. */
-const FILLER: ReadonlySet<string> = new Set([
-  'a', 'an', 'and', 'or', 'the', 'to', 'of', 'for', 'in', 'on', 'at', 'by', 'with', 'from', 'into', 'their', 'your',
-  'its', 'who', 'that', 'which', 'get', 'gets', 'help', 'helps', 'let', 'lets', 'make', 'makes', 'is', 'are',
-]);
 /** At most this many key words go into an earnings query. */
 const EARNINGS_KEY_WORDS = 4;
-
-/**
- * The first few meaningful words of a text, lower case, without quote marks or filler words. The earnings searches
- * use these rather than the whole job in quotes: a quoted sentence such as "log hive inspections and get varroa
- * treatment reminders" appears nowhere, so both searches came back empty on the third real run (11 Dec 2026).
- */
-function keyWords(text: string): string[] {
-  return phrase(text)
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}'-]+/u)
-    .filter((w) => w.length > 0 && !FILLER.has(w))
-    .slice(0, EARNINGS_KEY_WORDS);
-}
