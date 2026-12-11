@@ -13,6 +13,7 @@ import {
   type BenchIo,
 } from '../benchmark/run.js';
 import { loadConfig } from '../src/config.js';
+import { attachSpend } from '../src/pipeline/run.js';
 import type { RunOptions } from '../src/pipeline/run.js';
 import type { Report, RunResult } from '../src/types.js';
 
@@ -186,6 +187,41 @@ describe('runBenchmark: full run', () => {
     expect(text(err)).toMatch(/D2.*boom/);
   });
 
+  it('counts what failed runs cost in the running total and the final total, and says how many failed', async () => {
+    let n = 0;
+    const d = deps({
+      runCase: () => {
+        n += 1;
+        return n === 2 ? Promise.reject(attachSpend(new Error('boom'), 0.4)) : Promise.resolve(aResult(0.1, 60));
+      },
+    });
+    await runBenchmark(parseBenchArgs(['--repeats', '1', '--yes']), io, d);
+    const shown = text(err);
+    // 6 good runs at 0.10 and one failed run that billed 0.40.
+    expect(shown).toMatch(/total \$1\.00/);
+    expect(shown).toMatch(/1 failed/);
+    expect(shown).toMatch(/D2 run 1 failed.*\$0\.400/);
+    expect(shown).toMatch(/D2 run 1 failed.*running total \$0\.50/); // 0.10 for D1 plus the 0.40 failed run
+  });
+
+  it('marks the total as a minimum when a failed run did not say what it cost', async () => {
+    let n = 0;
+    const d = deps({
+      runCase: () => {
+        n += 1;
+        return n === 2 ? Promise.reject(new Error('boom')) : Promise.resolve(aResult(0.1, 60));
+      },
+    });
+    await runBenchmark(parseBenchArgs(['--repeats', '1', '--yes']), io, d);
+    expect(text(err)).toMatch(/total at least \$0\.60.*1 failed run.*cost unknown/s);
+  });
+
+  it('prints the spend before it stops after three failures in a row', async () => {
+    const d = deps({ runCase: () => Promise.reject(attachSpend(new Error('bad'), 0.25)) });
+    await runBenchmark(parseBenchArgs(['--repeats', '3', '--yes']), io, d);
+    expect(text(err)).toMatch(/stopping.*\$0\.75/i);
+  });
+
   it('stops after three failures in a row instead of paying for the same failure 150 times', async () => {
     const d = deps({ runCase: () => Promise.reject(new Error('bad key')) });
     const code = await runBenchmark(parseBenchArgs(['--repeats', '3', '--yes']), io, d);
@@ -233,6 +269,27 @@ describe('runBenchmark: trial', () => {
     const d = deps();
     await runBenchmark(parseBenchArgs(['--trial']), io, d);
     expect(new Set(d.calls.contexts.map((c) => c.cacheDir)).size).toBe(5);
+  });
+
+  it('says how many trial cases failed and what they cost, since the estimate leaves them out', async () => {
+    let n = 0;
+    const d = deps({
+      runCase: () => {
+        n += 1;
+        return n === 2 ? Promise.reject(attachSpend(new Error('boom'), 0.3)) : Promise.resolve(aResult(0.1, 60));
+      },
+    });
+    const code = await runBenchmark(parseBenchArgs(['--trial', '--repeats', '3']), io, d);
+    expect(code).toBe(0);
+    const shown = text(out);
+    expect(shown).toMatch(/1 failed trial run.*\$0\.30.*not in the estimate/s);
+    expect(shown).toMatch(/\$2\.10/); // the estimate is still the mean of the successes
+  });
+
+  it('prints what the trial spent even when every trial case fails', async () => {
+    const d = deps({ runCase: () => Promise.reject(attachSpend(new Error('nope'), 0.2)) });
+    await runBenchmark(parseBenchArgs(['--trial']), io, d);
+    expect(text(err)).toMatch(/no estimate.*\$1\.00/s);
   });
 
   it('exits 1 with no estimate when every trial case fails', async () => {

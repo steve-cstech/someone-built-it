@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { loadConfig, USER_AGENT, type Config } from '../src/config.js';
 import { redactDeep, redactSecrets } from '../src/redact.js';
-import { defaultMaxPages, runPipeline as realRunPipeline } from '../src/pipeline/run.js';
+import { defaultMaxPages, runPipeline as realRunPipeline, spentOf } from '../src/pipeline/run.js';
 import { createAnthropicProvider } from '../src/providers/anthropic.js';
 import { createBraveProvider } from '../src/providers/brave.js';
 import { createAppStoreSource } from '../src/sources/appstore.js';
@@ -112,6 +112,27 @@ function describeError(err: unknown, secrets: string[]): string {
   return redactSecrets(message, secrets).replace(/\s+/g, ' ').trim().slice(0, 300) || 'unknown error';
 }
 
+/** What the failed runs of a benchmark cost, from the spend `runPipeline` records on the errors it throws. */
+class FailedSpend {
+  count = 0;
+  usd = 0;
+  unknown = 0;
+  add(err: unknown): string {
+    this.count += 1;
+    const usd = spentOf(err);
+    if (usd === undefined) {
+      this.unknown += 1;
+      return 'cost unknown';
+    }
+    this.usd += usd;
+    return `cost $${usd.toFixed(3)}`;
+  }
+  /** Cost of the failed runs that is known, with a note when some is not. */
+  describe(): string {
+    return `$${this.usd.toFixed(2)}${this.unknown > 0 ? ` known, cost unknown for ${this.unknown}` : ''}`;
+  }
+}
+
 function commandFor(opts: BenchOptions, extra: string): string {
   return `npx tsx benchmark/run.ts --split ${opts.split} --repeats ${opts.repeats} --label ${opts.label} --depth ${opts.depth} ${extra}`;
 }
@@ -139,6 +160,7 @@ async function runTrial(opts: BenchOptions, cases: Case[], io: BenchIo, deps: Be
   io.stdout(`Trial: the first ${sample.length} of ${cases.length} ${opts.split} cases, once each, each with an empty page cache.\n`);
   io.stdout(`${'case'.padEnd(10)}${'model USD'.padStart(11)}${'search USD'.padStart(12)}${'total USD'.padStart(11)}${'searches'.padStart(10)}${'seconds'.padStart(9)}\n`);
   const done: RunResult[] = [];
+  const failed = new FailedSpend();
   for (const c of sample) {
     // A fresh folder per case, so one case's pages never make the next one look cheaper.
     const cacheDir = mkdtempSync(join(tmpdir(), 'sbi-trial-cache-'));
@@ -148,18 +170,21 @@ async function runTrial(opts: BenchOptions, cases: Case[], io: BenchIo, deps: Be
       const k = r.cost;
       io.stdout(`${c.id.padEnd(10)}${k.modelUsd.toFixed(3).padStart(11)}${k.searchUsd.toFixed(3).padStart(12)}${k.usd.toFixed(3).padStart(11)}${String(k.searchCalls).padStart(10)}${k.seconds.toFixed(0).padStart(9)}\n`);
     } catch (err) {
-      io.stderr(`trial case ${c.id} failed: ${describeError(err, deps.secrets)}\n`);
+      io.stderr(`trial case ${c.id} failed: ${describeError(err, deps.secrets)} (${failed.add(err)})\n`);
     } finally {
       rmSync(cacheDir, { recursive: true, force: true });
     }
   }
   if (done.length === 0) {
-    io.stderr('Every trial case failed, so there is no estimate.\n');
+    io.stderr(`Every trial case failed, so there is no estimate. The failed runs cost ${failed.describe()}.\n`);
     return EXIT.failed;
   }
   const est = estimateCost(done, cases.length, opts.repeats);
   io.stdout(
     `\nEstimated full run: ${cases.length} cases x ${opts.repeats} repeats = ${cases.length * opts.repeats} runs, about $${est.usd.toFixed(2)} and ${est.minutes.toFixed(0)} minutes (mean of ${done.length} trial run${done.length === 1 ? '' : 's'}).\n` +
+      (failed.count > 0
+        ? `${failed.count} failed trial run${failed.count === 1 ? '' : 's'} cost ${failed.describe()}, not in the estimate (it is the mean of the successful runs, so it may be low).\n`
+        : '') +
       `Repeats share the 24-hour page cache, so later repeats may cost less than this cold-cache figure (unverified).\n` +
       `To run it: ${commandFor(opts, '--yes')}\n`,
   );
@@ -176,9 +201,17 @@ async function runFull(opts: BenchOptions, cases: Case[], io: BenchIo, deps: Ben
 
   const total = cases.length * opts.repeats;
   let n = 0;
-  let failures = 0;
+  const failed = new FailedSpend();
   let consecutive = 0;
   let spent = 0;
+  /** Failed runs are billed too: their known spend is in the figure, and a failure whose cost is unknown makes it a minimum. */
+  const spendText = (): string => {
+    const all = spent + failed.usd;
+    if (failed.count === 0) return `total $${all.toFixed(2)}`;
+    return failed.unknown > 0
+      ? `total at least $${all.toFixed(2)}; ${failed.count} failed run${failed.count === 1 ? '' : 's'}, cost unknown for ${failed.unknown}`
+      : `total $${all.toFixed(2)}; ${failed.count} failed run${failed.count === 1 ? '' : 's'} included`;
+  };
   // Repeat 1 of every case first, so a run stopped early still holds complete runs for the scorer.
   for (let repeat = 1; repeat <= opts.repeats; repeat += 1) {
     for (const c of cases) {
@@ -188,20 +221,20 @@ async function runFull(opts: BenchOptions, cases: Case[], io: BenchIo, deps: Ben
         writeFileSync(join(dir, `${c.id}-run${repeat}.json`), JSON.stringify(forStorage(result, deps.secrets), null, 2) + '\n');
         consecutive = 0;
         spent += result.cost.usd;
-        io.stderr(`[${n}/${total}] ${c.id} run ${repeat}: ${result.report.verdict}, $${result.cost.usd.toFixed(3)}, ${result.cost.seconds.toFixed(0)}s (running total $${spent.toFixed(2)})\n`);
+        io.stderr(`[${n}/${total}] ${c.id} run ${repeat}: ${result.report.verdict}, $${result.cost.usd.toFixed(3)}, ${result.cost.seconds.toFixed(0)}s (running ${spendText()})\n`);
       } catch (err) {
-        failures += 1;
+        const cost = failed.add(err);
         consecutive += 1;
-        io.stderr(`[${n}/${total}] ${c.id} run ${repeat} failed: ${describeError(err, deps.secrets)}\n`);
+        io.stderr(`[${n}/${total}] ${c.id} run ${repeat} failed: ${describeError(err, deps.secrets)} (${cost}; running ${spendText()})\n`);
         if (consecutive >= MAX_CONSECUTIVE_FAILURES) {
-          io.stderr(`Stopping: ${MAX_CONSECUTIVE_FAILURES} runs failed in a row, which repeating will not fix.\n`);
+          io.stderr(`Stopping: ${MAX_CONSECUTIVE_FAILURES} runs failed in a row, which repeating will not fix. Spent ${spendText()}.\n`);
           return EXIT.failed;
         }
       }
     }
   }
-  io.stderr(`Wrote ${total - failures} of ${total} runs to ${dir} (total $${spent.toFixed(2)}).\n`);
-  return failures > 0 ? EXIT.failed : EXIT.ok;
+  io.stderr(`Wrote ${total - failed.count} of ${total} runs to ${dir} (${spendText()}).\n`);
+  return failed.count > 0 ? EXIT.failed : EXIT.ok;
 }
 
 /** Runs the benchmark and returns the exit code. Nothing here ends the process. */
