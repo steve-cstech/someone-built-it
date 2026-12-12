@@ -128,21 +128,6 @@ function metered(model: ModelProvider): { provider: ModelProvider; usd: () => nu
   return { provider, usd: () => total };
 }
 
-/**
- * Records on a thrown error what the run had cost when it failed (model calls and searches), so a caller that
- * budgets, such as the benchmark, can count paid runs that threw. Returns the same error.
- */
-export function attachSpend<E>(err: E, usd: number): E {
-  if (err instanceof Error) (err as Error & { spentUsd?: number }).spentUsd = usd;
-  return err;
-}
-
-/** What `runPipeline` recorded on an error it threw, if anything. */
-export function spentOf(err: unknown): number | undefined {
-  const usd = err instanceof Error ? (err as Error & { spentUsd?: unknown }).spentUsd : undefined;
-  return typeof usd === 'number' && Number.isFinite(usd) ? usd : undefined;
-}
-
 /** A rejected key or a refused permission: every later call would fail the same way, so the run stops. */
 function isFatalModelError(err: unknown): boolean {
   const status = typeof err === 'object' && err !== null ? (err as { status?: unknown }).status : undefined;
@@ -168,22 +153,11 @@ function failureReason(err: unknown, secrets: string[]): string {
  * the verdict rules, then the report.
  */
 export async function runPipeline(opts: RunOptions): Promise<RunResult> {
-  const meter = metered(opts.model);
-  const searchSpend = { usd: 0 };
-  try {
-    return await execute(opts, meter, searchSpend);
-  } catch (err) {
-    // A run that throws after paid calls (a dead provider, a rejected key) was still billed.
-    throw attachSpend(err, meter.usd() + searchSpend.usd);
-  }
-}
-
-async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, searchSpend: { usd: number }): Promise<RunResult> {
   const started = Date.now();
   const say = (line: string): void => opts.onProgress?.(line);
   const maxPages = opts.maxPages ?? defaultMaxPages(opts.depth);
   const concurrency = opts.concurrency ?? OPEN_CONCURRENCY;
-  const { provider: model, usd: modelUsd } = meter;
+  const { provider: model, usd: modelUsd } = metered(opts.model);
   const trail = new TrailWriter(opts.runsDir, newRunId(), opts.secrets);
 
   say('Reading the idea');
@@ -197,7 +171,6 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
   say(`Searching (${queries.length} queries, ${opts.sources.length} sources)`);
   const searched = await searchAll(queries, opts.country, opts.sources, trail);
   let searchCalls = searched.searchCalls;
-  searchSpend.usd = searchCalls * opts.searchProvider.usdPerCall;
   const sourcesUnavailable = [...searched.unavailable];
   const unchecked: Unchecked[] = [];
   const candidates = toCandidates(searched.hits, trail, unchecked);
@@ -347,7 +320,6 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
         broadenedRetryRan = true;
         const wide = await searchAll(broad, opts.country, opts.sources, trail);
         searchCalls += wide.searchCalls;
-        searchSpend.usd = searchCalls * opts.searchProvider.usdPerCall;
         mergeUnavailable(sourcesUnavailable, wide.unavailable);
         const fresh = toCandidates(wide.hits, trail, unchecked).filter((c) => !known.has(c.key));
         for (const c of fresh) known.add(c.key);
@@ -424,7 +396,6 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
     say('Looking for what small makers earn');
     const found = await searchAll(earningsQueries(idea), opts.country, webSources, trail);
     searchCalls += found.searchCalls;
-    searchSpend.usd = searchCalls * opts.searchProvider.usdPerCall;
     mergeUnavailable(sourcesUnavailable, found.unavailable);
     const result = await findEarnings(idea, found.hits, {
       fetch: opts.fetch,
@@ -496,7 +467,7 @@ async function execute(opts: RunOptions, meter: ReturnType<typeof metered>, sear
   say(`Report written: ${report.direct.length} direct and ${report.partial.length} partial rivals`);
 
   const modelCost = modelUsd();
-  const searchCost = searchSpend.usd;
+  const searchCost = searchCalls * opts.searchProvider.usdPerCall;
   return {
     report,
     runDir: trail.dir,

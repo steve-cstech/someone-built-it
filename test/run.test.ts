@@ -7,7 +7,7 @@ import { attachUsage, SchemaError, type CompleteRequest, type ModelProvider, typ
 import { FakeSearchProvider } from './helpers/fakes.js';
 import { createWebSource } from '../src/sources/web.js';
 import { earningsQueries } from '../src/pipeline/queries.js';
-import { defaultMaxPages, runPipeline, spentOf, toRival, type RunOptions } from '../src/pipeline/run.js';
+import { defaultMaxPages, runPipeline, toRival, type RunOptions } from '../src/pipeline/run.js';
 import { renderJson } from '../src/report/json.js';
 import { renderMarkdown } from '../src/report/markdown.js';
 import { ReportSchema } from '../src/report/schema.js';
@@ -440,35 +440,6 @@ describe('runPipeline when a model call fails', () => {
     await expect(runPipeline(opts)).rejects.toThrow('503 overloaded');
   });
 
-  it('puts what a failed run cost on the error it throws, model calls and searches both', async () => {
-    const { opts } = buildWorld({
-      hits,
-      pages,
-      usdPerModelCall: 0.01,
-      classify: answer,
-      onClassify: () => {
-        throw Object.assign(new Error('503 overloaded'), { status: 503 });
-      },
-    });
-    const priced = { ...opts, searchProvider: { ...opts.searchProvider, usdPerCall: 0.005 } };
-    const caught = await runPipeline(priced).then(() => undefined, (e: unknown) => e);
-    // understand + queries at 0.01 each, and 6 billed web searches at 0.005 (quick sends 6 queries; the rest were never sent).
-    expect(spentOf(caught)).toBeCloseTo(2 * 0.01 + 6 * 0.005, 10);
-  });
-
-  it('puts the spend on the error when a rejected key stops the run', async () => {
-    const err = Object.assign(new Error('401 invalid x-api-key'), { status: 401 });
-    const { opts } = buildWorld({ hits, pages, usdPerModelCall: 0.01, classify: answer, onClassify: () => { throw attachUsage(err, { inputTokens: 1, outputTokens: 1, usd: 0.5 }); } });
-    const caught = await runPipeline(opts).then(() => undefined, (e: unknown) => e);
-    expect(caught).toBe(err);
-    // Two good calls, then 3 classify calls that each billed 0.5 before the 401 stopped the run (>= 1 of them).
-    expect(spentOf(caught)).toBeGreaterThanOrEqual(2 * 0.01 + 0.5);
-  });
-
-  it('says nothing of spend for an error that did not come through a run', () => {
-    expect(spentOf(new Error('x'))).toBeUndefined();
-    expect(spentOf('x')).toBeUndefined();
-  });
 });
 
 describe('runPipeline extract step', () => {

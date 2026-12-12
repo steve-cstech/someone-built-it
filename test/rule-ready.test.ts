@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ruleProblems } from '../benchmark/rule-ready.js';
+import { ruleProblems } from '../scripts/rule-ready.js';
 
 const example = (title: string) => `### ${title}\n\nIdea: a sample idea. Candidate: Acme. Sentence: "Acme does it." Label: direct.\n`;
 const ready = `# The rival rule\n\n## The rule\n\nText.\n\n## Worked examples\n\n${['A', 'B', 'C', 'D', 'E'].map(example).join('\n')}`;

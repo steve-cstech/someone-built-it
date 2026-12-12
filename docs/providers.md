@@ -30,16 +30,15 @@ Sources (fetched 2026-12-10):
 
 ### Choosing the model - added 2026-12-11
 
-- **How to choose:** `--model <id>` on the CLI and on `benchmark/run.ts`, or `SBI_MODEL` in the environment. The flag wins over the variable. The default is `claude-haiku-5-5` (since 11 Dec 2026).
+- **How to choose:** `--model <id>` on the CLI, or `SBI_MODEL` in the environment. The flag wins over the variable. The default is `claude-haiku-5-5` (since 11 Dec 2026).
   - Why Haiku: five real runs on 11 Dec 2026 cost $0.105 to $0.124 each, model and search together. Opus 5.5's per-token prices are 40 times Haiku's base rates, so an Opus run is estimated at about $3.80 (no Opus run has been made). Haiku's judgement is weaker in places: in those runs it counted a printable inspection template as a direct rival.
   - Only the three ids in `MODEL_PRICES` are accepted, so no run is priced as the wrong model.
   - An unknown id exits 2 before any key is checked or call is made.
-- **Recorded per run:** each report's `model` field, and so each benchmark `RunResult`, records the model used.
+- **Recorded per run:** each report's `model` field records the model used.
 - **Haiku 5.5 and Sonnet 5.5 facts**, from the bundled `claude-api` skill (model table cached 2026-11-03, read 2026-12-11):
   - 1M context and 128K max output, so `max_tokens: 16000` fits.
   - Adaptive thinking is on by default. Haiku 5.5's default effort is `medium`, the same as Opus 5.5; Sonnet 5.5's default is `high`. The adapter sets no effort and no `thinking` field, so each model runs at its default.
   - Structured outputs (`output_config.format`) are listed for all models.
-  - `web_search_20260318` needs Claude 4.6 or later, which both are, so the baseline's web search runs on them too.
   - Haiku 5.5 is $0.10 in and $0.50 out up to 100K prompt tokens, and $0.50 and $2.50 beyond.
 - **Unverified:**
   - Whether Haiku's higher tier applies to the whole request or only to tokens past 100K. The adapter bills the whole request at the higher rate, which overstates rather than understates.
@@ -180,8 +179,6 @@ IPv4: 0.0.0.0/8, 10/8, 100.64/10 (CGNAT), 127/8, 169.254/16 (link-local, includi
 
 ### Behaviour
 
-The benchmark scorer (`benchmark/score.ts`) and the link checker (`benchmark/check-links.ts`) use the same guarded fetch: the scorer follows redirects by hand and checks every hop, and a refusal is a failed check that is not retried; the link checker reports a refused address as status 0.
-
 A refused page comes back as an empty `OpenedPage` with `status: 0` and `reason: 'not opened: address is not a public internet host'`, which `openCandidates` puts under "What I could not check". It never throws and is never cached. A refused or failed robots.txt fetch counts as allowed, as every robots fetch failure does; the page fetch itself is refused separately.
 
 robots.txt is read as a stream with a byte counter: a body that reaches 512 KiB is cut there and the stream cancelled, whether or not a `Content-Length` was declared, and the rules in the first 512 KiB still apply (RFC 9309 asks parsers to read at least 500 KiB). A declared length over the cap is not used to skip the file, so an oversized robots.txt cannot turn its `Disallow` rules into "allowed".
@@ -241,67 +238,6 @@ Setup: Playwright 1.59.1 (`playwright-core`) with Chromium headless shell build 
 - `--dns-prefetch-disable`, NetworkPrediction and resource hints (`preconnect`, `dns-prefetch`): nothing was probed.
 - That the worker-script abort ever matches a request.
 - That the init script runs before every page script in every frame, including `about:blank` and srcdoc frames.
-
-## Anthropic server-side web search tool (plain-search baseline) - looked up 2026-12-11
-
-Sources (fetched 2026-12-11):
-
-- Web search tool: https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool.md
-- Server tools (`server_tool_use`, `pause_turn`, `allowed_callers`): https://platform.claude.com/docs/en/agents-and-tools/tool-use/server-tools.md
-- Pricing, "Web search tool": https://platform.claude.com/docs/en/about-claude/pricing.md
-- Structured outputs, "Feature compatibility": https://platform.claude.com/docs/en/build-with-claude/structured-outputs.md
-- Bundled `claude-api` skill (TypeScript README and `shared/tool-use-concepts.md`), used for the tool object shape. Its cached model table is dated 2026-11-03.
-- SDK types read from the installed `@anthropic-ai/sdk` 1.20.0 (`WebSearchTool20260318`, `Usage.server_tool_use.web_search_requests`, `CitationsWebSearchResultLocation`).
-
-### Tool name, versions, price
-
-- Tool `name`: `web_search`. Three versions exist: `web_search_20250305` (basic), `web_search_20260209` (adds dynamic filtering, where the model writes code to filter results before they reach the context window), `web_search_20260318` (adds `response_inclusion`). Used: `web_search_20260318`, the newest (`WEB_SEARCH_TOOL_TYPE` in `benchmark/web-search.ts`).
-- `claude-opus-5-5` is on the page's supported-model list.
-- Price, on the Claude API: "$10 USD per 1,000 searches, plus standard token costs for search-generated content" (pricing page and tool page, same sentence). So **$0.01 per search**, `WEB_SEARCH_USD_PER_SEARCH`. Search results count as input tokens, "both while Claude keeps searching within a turn and in later conversation turns". "A web search that fails with an error is not billed." Each search counts as one use regardless of the number of results.
-- Searches billed are reported in `usage.server_tool_use.web_search_requests`. The adapter sums that field over every request of a call. Whether a search that returns no results is counted there is not stated (unverified); the docs say only that it returns an empty list rather than an error.
-- Web fetch has no additional charge beyond tokens. Code execution is free when used with `web_search_20260209` or later. Neither is used.
-- Parameters used: `max_uses` (10, `WEB_SEARCH_MAX_USES`; "Failed searches count against the limit"; the page says single-fact queries typically use 1-3 searches and comparative research 10 or more), `allowed_callers: ["direct"]`. Parameters not used: `allowed_domains` / `blocked_domains` (one of the two, never both), `user_location`, `response_inclusion`.
-- Search fee bound: `max_uses` limits the searches of one request. A call is one request plus up to 5 continuations (`WEB_SEARCH_MAX_CONTINUATIONS`), so up to 6 billed requests. If `max_uses` counts across continuations (what the page says for searches "from earlier requests in a turn"; see Unverified), a call costs at most 10 x $0.01 = $0.10 in search fees and 150 runs (50 cases x 3 repeats) at most $15.00. If it applies per request, the worst case is 6 x $0.10 = $0.60 per call and $90.00 for 150 runs. **Unverified**: neither figure is a confirmed cap, and the adapter does not enforce one. Token cost is on top (not estimated here). The 5-case trial's per-run cost output is the real check.
-
-### `allowed_callers` and dynamic filtering
-
-On `web_search_20260209` and later, `allowed_callers` defaults to `["code_execution_20260120"]`: search runs from inside code execution, which the API provisions itself, and result blocks nest under the code execution call. The baseline sets `["direct"]` instead, so Claude calls search itself, the response holds plain `server_tool_use` and `web_search_tool_result` blocks, and the tool stays eligible for zero data retention (the docs say `_20260209` and later are not ZDR-eligible by default because of dynamic filtering). "Plain search" is the point of the baseline. Dynamic filtering would also change what the baseline measures.
-
-### Response shape the adapter reads
-
-- Blocks, in order: `text` (Claude saying it will search), `server_tool_use` (`name: "web_search"`, `input.query`), `web_search_tool_result` (`content` is a list of `web_search_result` with `url`, `title`, `page_age`, `encrypted_content`), then `text` blocks whose `citations` hold `web_search_result_location` (`url`, `title`, `cited_text` up to 150 characters, `encrypted_index`).
-- Errors do not raise: a failed search is a 200 with `content` as a single `web_search_tool_result_error` object (`too_many_requests`, `invalid_tool_input`, `max_uses_exceeded`, `query_too_long`, `request_too_large`, `unavailable`). The adapter skips a non-list `content`.
-- `stop_reason: "pause_turn"` means the server loop paused a long turn. To continue, send the paused assistant content back unchanged as an assistant message with the same tools, and cap the continuations ("capping the number of continuations as you would any retry loop"). The adapter caps at 5 (`WEB_SEARCH_MAX_CONTINUATIONS`), then throws with the spend so far recorded on the error. Every continuation is a billed request: its input tokens include the paused content sent back.
-- A web search tool that the organization has disabled in the Console makes the request fail with a 400 `invalid_request_error`, not an error block.
-
-### Why the adapter makes two requests
-
-The structured-outputs page lists as incompatible: "Citations ... The API returns a 400 error if citations are enabled with `output_config.format`." The web search page says "Citations are always enabled for web search". The pages never say outright that a request with `web_search` and `output_config.format` is rejected, and the combination was not tried (no key). It may well work; the docs do not say. Because the schema must hold either way, `completeWithWebSearch` sends:
-
-1. the caller's system and user text unchanged, with the web search tool and no output format, continuing a paused turn, then
-2. a second request without tools that fills the schema from the answer text and the addresses the search returned (results and citations). It uses the same `withSchemaRetry` rule as `complete`: parse, validate, retry once, then `SchemaError`.
-
-The schema is wrapped in `{ result: <schema> }` for the second request, because whether a root-level JSON array is accepted as an output format is not stated on the structured-outputs page (unverified). Cost of the choice: one extra request per case (tokens for the answer in, JSON out). Both requests are in `cost.modelUsd`. If a real run shows that a single request with both works, the second request can be dropped without changing `runBaseline`.
-
-A reply that stopped with `refusal` or `max_tokens` fails the call whether or not it carries some text, and so does a reply with no text at all. In each case the spend is recorded on the error and nothing is converted: an empty or truncated answer would read as "no products exist" or as a shorter list.
-
-### What the baseline report holds
-
-- Each product the model returns becomes a direct rival, except three kinds that are dropped: an empty name; a product whose `rivalKey` repeats an earlier one (the same product under two addresses is one row, as in the pipeline); and an address `hostRefusal()` rejects (localhost, link-local such as 169.254.x.x, `javascript:`, `file:`). A refused address is listed under `unchecked` with the reason "address not used", not under `direct`, and nothing fetches it. The plan text says every entry becomes a rival, so this is a departure.
-- Effect on scores: recall is unaffected (a non-public host cannot match a known rival). Link validity is computed over `report.direct`, so a dropped address leaves the denominator rather than counting as a failed link, which can only raise the baseline's link validity slightly. A front-page description of the baseline must say that non-public addresses are excluded from its link validity, not counted as failures.
-- The baseline report cannot carry a computed verdict: it opens no pages and extracts no facts, so the verdict rules have nothing to run on. `buildReport` requires a verdict, and the report type has no "no verdict" value (the shared types are unchanged). The baseline therefore passes `OPEN ON THESE SOURCES` with the reason "no verdict: the baseline only lists products and applies no verdict rules, so OPEN here is not a finding", and sets Low confidence because 0 pages were opened. The stored JSON still reads as OPEN beside N direct rivals; the reason line is the marker. Scoring does not read the verdict.
-
-### Privacy and rate limits
-
-- The idea text goes to Anthropic, as for every model call. The pages do not say which search provider sits behind the tool or whether it receives the query text (unverified), so the privacy notice is not extended: the baseline runs only from `benchmark/baseline.ts` on benchmark ideas, never from the CLI.
-- Rate limits: the Batch API throttles web search per organization; the Console's Rate limits page shows the organization's limit. Not read (no Console access).
-
-### Unverified
-
-- That the first request, with search and no format, returns a usable final answer when the model is asked only "list existing products that do this, with links": the system text is the spec's exact instruction, with no output-format hint. If a real trial shows answers with no links, the second request has nothing to read.
-- The real shape of `usage` over a continued turn: whether the paused response's usage already includes earlier searches. The adapter assumes each response reports only its own requests and sums them.
-- Whether `max_uses` counts searches across continuations of one turn on `web_search_20260318` with `allowed_callers: ["direct"]`. The page says searches from earlier requests in a turn count, "unless Claude ran them from code execution".
-- No real call was made (no key, by design); the adapter is tested against a mocked SDK client.
 
 ## GitHub repository search (GitHub source) - looked up 2026-12-11
 
