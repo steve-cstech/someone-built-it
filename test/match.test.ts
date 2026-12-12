@@ -6,7 +6,6 @@ import {
   normaliseUrl,
   rivalKey,
   rivalKeys,
-  sameRival,
   storeIds,
 } from '../src/match.js';
 
@@ -124,7 +123,6 @@ describe('rivalKey', () => {
     const b = { url: 'https://www.trustmrr.com/startup/beta', name: 'Beta' };
     expect(rivalKey(a).startsWith('url:')).toBe(true);
     expect(rivalKey(a)).not.toBe(rivalKey(b));
-    expect(sameRival(a, b)).toBe(false);
   });
   it('treats substack and medium subdomains as shared hosts', () => {
     expect(rivalKey({ url: 'https://foo.substack.com/p/x', name: 'F' }).startsWith('url:')).toBe(true);
@@ -140,44 +138,5 @@ describe('rivalKeys', () => {
     ]);
     expect(rivalKeys({ name: 'W' })).toEqual([]);
     expect(rivalKeys({ name: 'W', url: 'https://reddit.com/r/x/comments/1' })).toEqual([]);
-  });
-});
-
-describe('sameRival', () => {
-  it('matches the same site under different address forms', () => {
-    expect(
-      sameRival(
-        { name: 'WealthR', url: 'https://wealthr.co.uk' },
-        { name: 'wealth r', url: 'http://www.wealthr.co.uk/' },
-      ),
-    ).toBe(true);
-  });
-  it('matches a website to its App Store page when names agree and no strong key conflicts', () => {
-    expect(
-      sameRival(
-        { name: 'WealthR', url: 'https://wealthr.co.uk' },
-        { name: 'WealthR', appStoreId: '99', url: 'https://apps.apple.com/gb/app/wealthr/id99' },
-      ),
-    ).toBe(true);
-  });
-  it('does not match two different App Store ids', () => {
-    expect(sameRival({ name: 'Snap', appStoreId: '1' }, { name: 'Snap', appStoreId: '2' })).toBe(false);
-  });
-  it('does not match two different product domains even with equal names', () => {
-    expect(
-      sameRival({ name: 'Snap', url: 'https://snap.com' }, { name: 'Snap', url: 'https://snap.io' }),
-    ).toBe(false);
-  });
-  it('matches on a shared strong key whatever the names', () => {
-    expect(sameRival({ name: 'A', appStoreId: '5' }, { name: 'B', url: 'https://apps.apple.com/us/app/b/id5' })).toBe(
-      true,
-    );
-  });
-  it('falls back to normalised names', () => {
-    expect(sameRival({ name: 'Ghillie' }, { name: 'ghillie' })).toBe(true);
-    expect(sameRival({ name: 'Ghillie' }, { name: 'Guiide' })).toBe(false);
-  });
-  it('does not match two empty names', () => {
-    expect(sameRival({ name: '' }, { name: '!!' })).toBe(false);
   });
 });

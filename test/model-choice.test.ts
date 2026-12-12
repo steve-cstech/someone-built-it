@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { BenchUsageError, parseBenchArgs } from '../benchmark/run.js';
 import { runCli } from '../src/cli.js';
 import { loadConfig } from '../src/config.js';
 import { runPipeline } from '../src/pipeline/run.js';
@@ -143,16 +142,5 @@ describe('CLI --model', () => {
     expect(r.code).toBe(2);
     expect(r.out).toMatch(/claude-nope/);
     expect(r.call).toBeUndefined();
-  });
-});
-
-describe('benchmark --model', () => {
-  it('accepts a known model and leaves it unset by default', () => {
-    expect(parseBenchArgs(['--model', HAIKU]).model).toBe(HAIKU);
-    expect(parseBenchArgs([]).model).toBeUndefined();
-  });
-
-  it('rejects an unknown model', () => {
-    expect(() => parseBenchArgs(['--model', 'claude-nope'])).toThrow(BenchUsageError);
   });
 });

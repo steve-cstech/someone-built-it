@@ -133,18 +133,3 @@ export function rivalKey(r: RivalLike): string {
 export function rivalKeys(r: RivalLike): string[] {
   return Object.entries(strongKeys(r)).map(([kind, value]) => `${kind}:${value}`);
 }
-
-/** Same product: a shared strong key; else no conflicting strong key of one kind and equal names. */
-export function sameRival(a: RivalLike, b: RivalLike): boolean {
-  const ka = strongKeys(a);
-  const kb = strongKeys(b);
-  let conflict = false;
-  for (const kind of Object.keys(ka)) {
-    if (!(kind in kb)) continue;
-    if (ka[kind] === kb[kind]) return true;
-    conflict = true;
-  }
-  if (conflict) return false;
-  const na = normaliseName(a.name);
-  return na !== '' && na === normaliseName(b.name);
-}
